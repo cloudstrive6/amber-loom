@@ -5,37 +5,10 @@ on:
 permissions:
   contents: write
 jobs:
-  render:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env: { GH_TOKEN: "${{ github.token }}", STATE_KEY: "${{ secrets.STATE_KEY }}" }
-    steps:
-      - name: Unpack
-        run: |
-          sudo mkdir -p /w && sudo chown $USER /w
-          gh release download bench -R ${{ github.repository }} -p bench.enc -D /w
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:STATE_KEY -in /w/bench.enc | tar -xz -C /w
-      - name: Tools
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libegl1 libgl1-mesa-dri libgl1 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 >/dev/null
-          curl -sSfL https://download.blender.org/release/Blender4.5/blender-4.5.0-linux-x64.tar.xz | tar -xJ -C /w
-          nproc; free -g | head -2
-      - name: Render
-        run: |
-          cd /w/why/pilot
-          for f in 1 600 1190 1335; do
-            s=$(date +%s); xvfb-run -a /w/blender-4.5.0-linux-x64/blender -b -P scene.py -- render $f $((f+1)) > r.log 2>&1; c=$?
-            echo "frames $f and $((f+1)): exit $c, $(( $(date +%s)-s )) s, rules $(grep -c 'RULES ALL PASS' r.log)"
-            grep -oE "^(Fra:[0-9]+|Time: [0-9:.]+|Error.*|.*Unable.*)" r.log | tail -4
-          done
-          ls frames
-      - name: Return frames
-        run: |
-          cd /w/why/pilot && tar -cz frames r.log | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:STATE_KEY -out /w/out.enc
-          gh release upload bench /w/out.enc -R ${{ github.repository }} --clobber
   voice:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { k: [0, 1] } }
     env: { GH_TOKEN: "${{ github.token }}", STATE_KEY: "${{ secrets.STATE_KEY }}" }
     steps:
       - name: Unpack
@@ -47,12 +20,15 @@ jobs:
         with: { python-version: "3.11" }
       - name: Install
         run: |
-          pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          pip install -q voxcpm truststore soundfile
+          pip install -q torch==2.10.0 torchaudio==2.10.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -q voxcpm==2.0.3 transformers==5.23.0 numpy==2.4.6 soundfile==0.14.0 truststore==0.10.5 librosa==0.11.0 huggingface-hub==2.4.0 einops==0.8.2 safetensors==0.8.0 
       - name: One line, one take
         run: |
-          cd /w/why && python - <<'P'
+          set -o pipefail; cd /w/why && python - <<'P'
           import json
           c=json.load(open("pilot/lines.json")); c["lines"]=[l for l in c["lines"] if l["id"]=="l02"]; json.dump(c,open("pilot/lines.json","w"))
           P
-          s=$(date +%s); python lib/voice_cands.py /w/why/pilot 2 2>&1 | grep -E "s audio|DONE|Error|error" ; echo "total $(( $(date +%s)-s )) s"; free -g | head -2
+          s=$(date +%s); python lib/voice_cands.py /w/why/pilot 1 $((700+37*${{ matrix.k }})) > v.log 2>&1 || { tail -30 v.log; exit 1; }
+          grep -E "s audio|DONE" v.log; echo "total $(( $(date +%s)-s )) s"; free -g | head -2
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:STATE_KEY -in pilot/voices/l02.cand0.wav -out /w/take${{ matrix.k }}.enc
+          gh release upload bench /w/take${{ matrix.k }}.enc -R ${{ github.repository }} --clobber
