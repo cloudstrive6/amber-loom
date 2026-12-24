@@ -1,0 +1,14 @@
+#!/bin/sh
+# Install: cp tools/pre-push .git/hooks/pre-push
+# Every commit that leaves this machine must carry UTC dates and the bot's name.
+zero=0000000000000000000000000000000000000000
+while read -r _ref new _rref old; do
+  [ "$new" = "$zero" ] && continue
+  if [ "$old" = "$zero" ]; then range="$new --not --remotes=origin"; else range="$old..$new"; fi
+  bad=$(git log --format='%h %ad %cd %an %cn' --date=format:%z $range | awk '$2 != "+0000" || $3 != "+0000" || $4 != "poster-bot" || $5 != "poster-bot"') || exit 1
+  if [ -n "$bad" ]; then
+    echo "refused: these commits have a local time zone or another name:"; echo "$bad"; exit 1
+  fi
+done
+if [ -n "$PP_PUSH_CHECK" ]; then bash "$PP_PUSH_CHECK" origin/main || exit 1; fi
+exit 0

@@ -1,0 +1,5 @@
+#!/bin/bash
+# tts-speak <job folder> <out folder>
+export HF_HUB_OFFLINE=1 NUMBA_CACHE_DIR="$TMPDIR/numba" MPLCONFIGDIR="$TMPDIR/mpl"
+export LD_LIBRARY_PATH="${PP_PY311%/bin/python3}/lib"
+exec /box/tts/venv/bin/python -I "$PP_BIN/voices.py" speak /box/tts/model "$1" "$2"

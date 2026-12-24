@@ -1,0 +1,11 @@
+#!/bin/bash
+# The voice packages (exact files, by hash) and the pinned model, into this folder.
+set -euo pipefail
+export LD_LIBRARY_PATH="${PP_PY311%/bin/python3}/lib"
+cd "$HOME/.."
+"$PP_PY311" -m venv venv
+venv/bin/pip install -q --disable-pip-version-check --require-hashes --only-binary=:all: -r "$PP_BIN/requirements/build.txt"
+# these three exist as source only; they are built here with the tools above, never with unpinned ones
+venv/bin/pip install -q --disable-pip-version-check --require-hashes --no-build-isolation --only-binary=:all: \
+  --no-binary=argbind,distance,oss2 --extra-index-url https://download.pytorch.org/whl/cpu -r "$PP_BIN/requirements/voice.txt"
+venv/bin/python -I "$PP_BIN/voices.py" fetch "$PWD/model"

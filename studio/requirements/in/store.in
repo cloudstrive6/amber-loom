@@ -1,0 +1,2 @@
+b2sdk>=2,<3
+cryptography==46.0.3

@@ -1,0 +1,5 @@
+#!/bin/bash
+# ears-listen <out.json> <file>...
+export NUMBA_CACHE_DIR="$TMPDIR/numba"
+export LD_LIBRARY_PATH="${PP_PY311%/bin/python3}/lib"
+exec /box/ears/venv/bin/python -I "$PP_BIN/ears.py" listen /box/ears/model "$@"

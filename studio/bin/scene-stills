@@ -1,0 +1,8 @@
+#!/bin/bash
+# scene-stills <percent> <frame> [...]: stills from the last built film.blend
+cd "$PP_FILM" || exit 2
+[ -s film.blend ] || { echo "run scene-check first"; exit 1; }
+xvfb-run -a "$PP_BLENDER" -b --disable-autoexec film.blend --python-exit-code 9 -P "$PP_BIN/film.py" -- "$PP_FILM" still "$@" > stills.log 2>&1
+rc=$?
+grep -E "^STILLS|^FILM ERROR|Error|Traceback" stills.log
+exit $rc

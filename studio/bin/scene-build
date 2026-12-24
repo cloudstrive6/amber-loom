@@ -1,0 +1,10 @@
+#!/bin/bash
+# Build film.blend from the film's scene.py. Fails on the program's own exit code, not on what it prints.
+set -o pipefail
+cd "$PP_FILM" || exit 2
+rm -f film.blend film.blend1
+xvfb-run -a "$PP_BLENDER" -b --python-exit-code 9 -P scene.py -- build > build.log 2>&1
+rc=$?
+grep -E "^RULE|^RULES|Error|error:|Traceback|^  File .*scene\.py|^CUTS|^BUILT" build.log | tail -${LINES_SHOWN:-60}
+[ $rc -eq 0 ] && [ -s film.blend ] && grep -qx "RULES ALL PASS" build.log && exit 0
+echo "BUILD FAILED (exit code $rc)"; exit 1

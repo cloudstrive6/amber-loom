@@ -1,0 +1,8 @@
+#!/bin/bash
+# The film's own rules, then the independent checker on the built file.
+scene-build || exit 1
+cd "$PP_FILM" || exit 2
+xvfb-run -a "$PP_BLENDER" -b --disable-autoexec film.blend --python-exit-code 9 -P "$PP_BIN/film.py" -- "$PP_FILM" check > check.log 2>&1
+rc=$?
+grep -E "^RULE|^SCENE RULES|^FILM ERROR|Error|Traceback" check.log
+exit $rc

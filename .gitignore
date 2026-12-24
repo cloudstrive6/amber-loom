@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 state.json
 .env
+# private: never in this public repo
+kit_src/
+BUILD_REPORT.md
+/scratch/
