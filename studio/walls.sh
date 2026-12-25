@@ -13,6 +13,8 @@ resolv=$(readlink -f /etc/resolv.conf)
 mount -t tmpfs -o mode=0755,size=64m,nosuid,nodev none /run
 [ -d /home ] && mount -t tmpfs -o mode=0755,size=1m,nosuid,nodev none /home
 [ -d /root ] && mount -t tmpfs -o mode=0700,size=1m,nosuid,nodev none /root
+# AppArmor's folder: it holds a device file that a read-only mount does not shut
+[ -d /sys/kernel/security ] && mount -t tmpfs -o mode=0755,size=1m,nosuid,nodev none /sys/kernel/security
 if [ "$mode" = net ] && [ "${resolv#/run/}" != "$resolv" ]; then
   mkdir -p "$(dirname "$resolv")"; printf '%s\n' "$dns" > "$resolv"
 fi

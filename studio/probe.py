@@ -61,6 +61,6 @@ if full:
     skip = []
     for p in sorted(free | {"/proc", "/dev"}):
         skip += ["-path", p, "-prune", "-o"]
-    r = subprocess.run(["/usr/bin/find", "/", *skip, "!", "-type", "l", "-writable", "-print", "-quit"], capture_output=True, text=True)
+    r = subprocess.run(["/usr/bin/find", "/", *skip, "!", "-type", "l", "-writable", "-print"], capture_output=True, text=True)
     if r.stdout.strip():
-        fail(r.stdout.strip()[:200] + " can be written")
+        fail(", ".join(r.stdout.split("\n")[:12])[:900] + " can be written")
