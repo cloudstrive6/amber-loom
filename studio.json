@@ -1,6 +1,6 @@
 {
  "enabled": false,
- "new_per_day": 1,
+ "new_per_day": 3,
  "waiting_max": 3,
  "takes": 5,
  "render_jobs": 12
