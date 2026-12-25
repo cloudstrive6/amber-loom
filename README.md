@@ -44,8 +44,8 @@ short whose slot has passed to Instagram and TikTok.
   the job if any wall is missing. Only sealed files leave: each upload is preceded by a look at every file.
 - Packages: exact versions with hashes in `studio/requirements`. To renew them, edit `in/*.in` and run `uv pip compile` with
   `--generate-hashes --python-version 3.11 --python-platform x86_64-manylinux_2_28`. Actions are pinned by commit.
-- Every run starts at the last finished step, so running it often is safe. The schedule in the file starts
-  it every hour; an outside timer can do so too, through `workflow_dispatch`.
+- Every run starts at the last finished step, so running it often is safe. GitHub skips most timed runs,
+  so the `wake` job in `social.yml` also starts it, about every hour, when no run works or waits.
 - Test run: start it by hand with `dry_run` on. It makes a real film, posts nothing, keeps its work apart, and its run name
   starts with `[no-post]`. `force` makes one real run while the studio is off.
 - Nothing private is in this repo. The private kit is pinned by the variable `KIT_SHA`; any other copy is refused. Bundles

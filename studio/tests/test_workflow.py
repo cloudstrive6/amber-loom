@@ -144,6 +144,19 @@ class Workflow(unittest.TestCase):
     def test_fail_job_sees_every_job(self):
         self.assertEqual(set(JOBS["fail"]["needs"]), set(JOBS) - {"alert", "fail"})
 
+    def test_the_poster_starts_the_film_maker_with_no_secret(self):
+        poster = yaml.safe_load((ROOT / ".github/workflows/social.yml").read_text(encoding="utf-8"))
+        self.assertNotIn("env", poster)
+        wake = poster["jobs"]["wake"]
+        self.assertEqual(wake["permissions"], {"actions": "write"})
+        self.assertEqual(secrets_in(wake), {"GITHUB"})
+        self.assertNotIn("actions", poster["permissions"])
+        self.assertIn("!inputs.dry_run", wake["if"])
+        self.assertNotIn("needs", wake)                       # a failed post must not stop the film maker, nor the other way round
+        self.assertEqual([s for s in wake["steps"] if "uses" in s], [])
+        for s in wake["steps"]:
+            self.assertNotRegex(s["run"], r"\$\{\{")
+
 
 if __name__ == "__main__":
     unittest.main()

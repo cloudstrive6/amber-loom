@@ -55,3 +55,29 @@ jobs:
           [ "$(git rev-list --count origin/main..HEAD)" = 0 ] && exit 0
           for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 5; done
           exit 1
+
+  # GitHub skips most timed runs, so the film maker (studio.yml) is started from here too. This job holds no secret, runs no outside code and can only
+  # manage workflow runs. It starts nothing while a run works or waits, or when the last one began under 50 minutes ago.
+  wake:
+    if: ${{ !inputs.dry_run && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { actions: write }
+    steps:
+      - name: Start the film maker if it is idle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          count='[.workflow_runs[] | select(.display_title | startswith("[no-post]") | not)
+                  | select(.status != "completed" or (.created_at | fromdateiso8601) > (now - 3000))] | length'
+          for i in 1 2 3; do
+            busy="$(gh api "repos/$REPO/actions/workflows/studio.yml/runs?per_page=30" --jq "$count")" && [[ "$busy" =~ ^[0-9]+$ ]] && break
+            [ "$i" = 3 ] && { echo "the list of runs cannot be read: nothing started"; exit 1; }
+            sleep 10
+          done
+          if [ "$busy" != 0 ]; then echo "at work, or started a short while ago"; exit 0; fi
+          gh workflow run studio.yml -R "$REPO" --ref "$BRANCH"
+          echo "started"
