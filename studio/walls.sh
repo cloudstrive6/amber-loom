@@ -29,17 +29,18 @@ mount --move /tmp/dev /dev; rmdir /tmp/dev
 mount -t tmpfs -o mode=1777,size=2g,nosuid,nodev none /dev/shm
 mount -t proc -o nosuid,nodev,noexec proc /proc
 
-# everything else becomes read-only; probe.py stops the job if one mount was missed
+# everything else becomes read-only; probe.py stops the job if one mount was missed. "none": without a source, mount adds the
+# options of /etc/fstab, and those of a real disk (discard, errors=) make the remount fail
 mount --bind "$work" "$work"
 mapfile -t mounts < /proc/self/mountinfo
 for line in "${mounts[@]}"; do
   read -r _ _ _ _ at opts _ <<< "$line"
   at=$(printf '%b' "${at//\\0/\\00}")
   case "$at" in
-    "$work"|/tmp|/var/tmp|/dev/shm) mount -o "remount,bind,rw,nosuid,nodev" "$at" ;;
+    "$work"|/tmp|/var/tmp|/dev/shm) mount -o "remount,bind,rw,nosuid,nodev" none "$at" ;;
     /proc|/proc/*) ;;
     *) keep=""; [ "${opts/,/}" != "$opts" ] && keep=",${opts#*,}"
-       mount -o "remount,bind,ro$keep" "$at" 2> /dev/null || true ;;
+       mount -o "remount,bind,ro$keep" none "$at" 2> /dev/null || true ;;
   esac
 done
 [ "$mode" = ai ] && ip link set lo up
