@@ -62,5 +62,7 @@ if full:
     for p in sorted(free | {"/proc", "/dev"}):
         skip += ["-path", p, "-prune", "-o"]
     r = subprocess.run(["/usr/bin/find", "/", *skip, "!", "-type", "l", "-writable", "-print"], capture_output=True, text=True)
+    if r.returncode < 0:
+        fail("the look for open places was cut short")
     if r.stdout.strip():
         fail(", ".join(r.stdout.split("\n")[:12])[:900] + " can be written")
