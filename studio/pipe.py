@@ -92,7 +92,7 @@ def out_var(**kw):
 
 
 def settings():
-    d = {"enabled": False, "new_per_day": 1, "waiting_max": 3, "takes": 5, "render_jobs": 8}
+    d = {"enabled": False, "new_per_day": 1, "waiting_max": 3, "takes": 5, "render_jobs": 12}
     try:
         d.update(json.loads((Path(os.environ.get("PP_SETTINGS") or REPO / "studio.json")).read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -100,7 +100,7 @@ def settings():
         d["enabled"] = False
     if d["enabled"] is not True:                # only the word true, never "true", "false" or 1
         d["enabled"] = False
-    d["render_jobs"] = max(1, min(8, int(d["render_jobs"])))
+    d["render_jobs"] = max(1, min(12, int(d["render_jobs"])))
     d["takes"] = max(1, min(8, int(d["takes"])))
     return d
 
@@ -339,13 +339,16 @@ def missing(st, s):
     left = [f for f in range(1, end + 1) if f not in have]
     n = settings()["render_jobs"]
     size = max(24, -(-len(left) // n))
-    out = []
-    for f in left:
-        if out and f == out[-1][1] + 1 and out[-1][1] - out[-1][0] + 1 < size:
-            out[-1][1] = f
-        else:
-            out.append([f, f])
-    return out[:n]
+    while True:         # gaps make extra pieces: bigger pieces until every frame has a machine
+        out = []
+        for f in left:
+            if out and f == out[-1][1] + 1 and out[-1][1] - out[-1][0] + 1 < size:
+                out[-1][1] = f
+            else:
+                out.append([f, f])
+        if len(out) <= n or size >= end:
+            return out[:n]
+        size += 1
 
 
 # ------------------------------------------------------------------ reserve
@@ -760,8 +763,10 @@ def accept_frames(a, st, s, tmp):
                 st.put(wk(s, f"logs/v{s['scene_v']}-{lo}.txt"), (here / "log/build.txt").read_bytes()[-200_000:])
                 names.remove("log/build.txt")
             got = sorted(int(FRAME.fullmatch(n)[1]) for n in names if FRAME.fullmatch(n))
-            if got != list(range(lo, hi + 1)):
+            if not got or got != list(range(lo, got[-1] + 1)) or got[-1] > hi:
                 raise C.Bad("frames are missing")
+            if got[-1] < hi:            # out of time: what it finished is kept
+                log(s, f"render part {m[2]} finished {len(got)} of {hi - lo + 1} frames")
             for n in names:
                 if FRAME.fullmatch(n):
                     C.png(here / n)
@@ -773,7 +778,7 @@ def accept_frames(a, st, s, tmp):
             continue
         tar = tmp / "part.tar"
         tar.write_bytes(box.pack(here / "frames"))
-        st.upload(tar, wk(s, f"frames/v{s['scene_v']}/{lo}-{hi}.tar"))
+        st.upload(tar, wk(s, f"frames/v{s['scene_v']}/{lo}-{got[-1]}.tar"))
         tar.unlink()
         if not st.get(wk(s, f"frames/v{s['scene_v']}/film.json")):
             S.put_json(st, wk(s, f"frames/v{s['scene_v']}/film.json"), report)

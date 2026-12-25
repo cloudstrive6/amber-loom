@@ -3,5 +3,5 @@
  "new_per_day": 1,
  "waiting_max": 3,
  "takes": 5,
- "render_jobs": 8
+ "render_jobs": 12
 }

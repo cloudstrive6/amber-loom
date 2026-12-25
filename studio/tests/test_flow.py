@@ -179,7 +179,7 @@ class Flow(unittest.TestCase):
     def opened(self, stage, work, part=""):
         self.cmd("open", "--stage", stage, "--part", part, "--box", self.r / f"in-{stage}", "--work", work, "--key", self.r / "key" / (stage + part), "--out", self.r / "in" / f"out-{stage}{part}")
 
-    def go(self, stop_after=None, break_render=(), tamper=None, dry=False):
+    def go(self, stop_after=None, break_render=(), tamper=None, dry=False, slow=None):
         self.run_id += 1
         self.r = self.d / f"run{self.run_id}"
         (self.r / "in").mkdir(parents=True)
@@ -233,7 +233,7 @@ class Flow(unittest.TestCase):
                     res["render"] = 1
                     continue
                 (w / "film" / "frames").mkdir(exist_ok=True)
-                for f in range(int(rg["first"]), int(rg["last"]) + 1):
+                for f in (slow or range)(int(rg["first"]), int(rg["last"]) + 1):
                     (w / "film" / "frames" / f"f_{f:04d}.png").write_bytes(b"png")
                 pipe.wj(w / "film" / "film.json", {"pass": True, "end": 111, "fast": [[10, 20]], "cuts": [1, 90], "rules": {}})
                 K.tone(w / "film" / "mix.wav", seconds=27.4)
@@ -480,6 +480,33 @@ class Flow(unittest.TestCase):
         self.assertEqual((s["step"], s["renders"]), ("booked", {"v1": 2}))
         a = pipe.rj(self.r / "w-render0" / "ranges.json")
         self.assertEqual((a[0][0], a[-1][1]), (38, 74))
+
+    def test_a_slow_render_machine_keeps_what_it_finished(self):
+        self.ai(*self.good()[:3])
+        s = self.go(slow=lambda a, b: range(a, a + 30))
+        self.assertEqual((s["step"], s["attempts"]), ("scened", {"render@1": 1}))
+        self.assertEqual(sorted(pipe.frames_of(self.st, s)), [(1, 30), (38, 67), (75, 104)])
+        self.ai(*self.good()[3:])
+        self.assertEqual(self.go()["step"], "booked")
+        a = pipe.rj(self.r / "w-render0" / "ranges.json")
+        self.assertEqual(a, [[31, 37], [68, 74], [105, 111]])
+
+    def test_frames_with_a_hole_or_beyond_the_range_are_not_used(self):
+        for slow in (lambda a, b: [a, a + 2], lambda a, b: range(a + 1, b), lambda a, b: range(a, b + 1), lambda a, b: []):
+            self.ai(*self.good()[:3])
+            s = self.go(slow=slow)
+            self.assertEqual(pipe.frames_of(self.st, s), {})
+            for k in self.st.list("", raw=True):
+                self.st.delete(k)
+
+    def test_many_gaps_still_give_every_frame_a_machine(self):
+        for n, step in ((12, 200), (12, 300), (8, 300)):
+            have = {(a, a + 9): "" for a in range(100, 1700, step)}
+            with mock.patch.object(pipe, "frames_of", lambda *a: have), mock.patch.object(pipe, "settings", lambda: {"render_jobs": n}):
+                got = pipe.missing(None, {"end": 1716})
+            asked = [f for a, b in [*got, *have] for f in range(a, b + 1)]
+            self.assertLessEqual(len(got), n)
+            self.assertEqual(sorted(asked), list(range(1, 1717)))      # each frame once
 
     def test_render_cap(self):
         self.ai(*self.good()[:3])

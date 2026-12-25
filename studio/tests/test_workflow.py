@@ -82,7 +82,7 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("pull_request", RAW)
 
     def test_limits_and_names(self):
-        self.assertEqual(JOBS["render"]["strategy"]["max-parallel"], 8)
+        self.assertEqual(JOBS["render"]["strategy"]["max-parallel"], 12)
         self.assertEqual(JOBS["voice"]["strategy"]["max-parallel"], 5)
         self.assertIn("[no-post]", W["run-name"])
         self.assertTrue(W["run-name"].strip().startswith("${{ inputs.dry_run && '[no-post] '"))

@@ -13,6 +13,7 @@ import json
 import math
 import re
 import sys
+import time
 from pathlib import Path
 
 import bpy
@@ -184,6 +185,25 @@ def setup():
     r.use_file_extension = True
 
 
+RENDER_SECONDS = 150 * 60       # the machine is stopped at 200 minutes, and then every frame on it would be lost
+
+
+def render_range(a, b, out, seconds):
+    """Render frames in order until the time is up. Returns the last frame written; the rest go to the next run."""
+    t0, last, longest = time.monotonic(), a - 1, 0.0
+    sc.render.filepath = str(out / "f_")
+    for f in range(a, b + 1):
+        began = time.monotonic()
+        if f > a and began - t0 + longest > seconds:
+            break
+        sc.frame_start = sc.frame_end = f
+        bpy.ops.render.render(animation=True)
+        if not (out / f"f_{f:04d}.png").is_file():
+            bail(f"frame {f} was not written")
+        last, longest = f, max(longest, time.monotonic() - began)
+    return last
+
+
 setup()
 if MODE == "still":
     sc.render.resolution_percentage = max(10, min(100, int(args[2])))
@@ -212,13 +232,8 @@ elif MODE in ("check", "render"):
         out = ROOT / "frames"
         out.mkdir(exist_ok=True)
         sc.render.resolution_percentage = 100
-        sc.frame_start, sc.frame_end = a, b
-        sc.render.filepath = str(out / "f_")
-        bpy.ops.render.render(animation=True)
-        missing = [f for f in range(a, b + 1) if not (out / f"f_{f:04d}.png").is_file()]
-        if missing:
-            bail(f"{len(missing)} frames were not written")
-        print("RENDER DONE", a, b)
+        last = render_range(a, b, out, RENDER_SECONDS)
+        print("RENDER DONE" if last == b else "RENDER STOPPED: out of time, the rest go to the next run", a, last, "of", b)
 else:
     bail("unknown mode")
 sys.stdout.flush()

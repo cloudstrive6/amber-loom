@@ -3,5 +3,5 @@
 cd "$PP_FILM" || exit 2
 xvfb-run -a "$PP_BLENDER" -b --disable-autoexec film.blend --python-exit-code 9 -P "$PP_BIN/film.py" -- "$PP_FILM" render "$1" "$2" > render.log 2>&1
 rc=$?
-grep -E "^SCENE RULES|^RENDER DONE|^FILM ERROR|Error|Traceback" render.log
+grep -E "^SCENE RULES|^RENDER (DONE|STOPPED)|^FILM ERROR|Error|Traceback" render.log
 exit $rc
