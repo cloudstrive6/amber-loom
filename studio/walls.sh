@@ -13,8 +13,10 @@ resolv=$(readlink -f /etc/resolv.conf)
 mount -t tmpfs -o mode=0755,size=64m,nosuid,nodev none /run
 [ -d /home ] && mount -t tmpfs -o mode=0755,size=1m,nosuid,nodev none /home
 [ -d /root ] && mount -t tmpfs -o mode=0700,size=1m,nosuid,nodev none /root
-# AppArmor's folder: it holds a device file that a read-only mount does not shut
-[ -d /sys/kernel/security ] && mount -t tmpfs -o mode=0755,size=1m,nosuid,nodev none /sys/kernel/security
+# device files stay writable on a read-only mount: AppArmor's folder has one, snap packages (on some machines only) have several
+for d in /sys/kernel/security /snap /var/lib/snapd; do
+  if [ -d "$d" ]; then mount -t tmpfs -o mode=0755,size=1m,nosuid,nodev none "$d"; fi
+done
 if [ "$mode" = net ] && [ "${resolv#/run/}" != "$resolv" ]; then
   mkdir -p "$(dirname "$resolv")"; printf '%s\n' "$dns" > "$resolv"
 fi
@@ -42,6 +44,7 @@ for line in "${mounts[@]}"; do
     "$work"|/tmp|/var/tmp|/dev/shm) mount -o "remount,bind,rw,nosuid,nodev" none "$at" ;;
     /proc|/proc/*) ;;
     *) keep=""; [ "${opts/,/}" != "$opts" ] && keep=",${opts#*,}"
+       case "$at" in /dev|/dev/*) ;; *) keep="$keep,nodev" ;; esac      # no device file works outside our own /dev
        mount -o "remount,bind,ro$keep" none "$at" 2> /dev/null || true ;;
   esac
 done

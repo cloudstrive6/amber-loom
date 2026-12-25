@@ -7,11 +7,13 @@ if [ "${1:-}" != in ]; then
   exec unshare --user --map-root-user --mount --pid --fork --kill-child=KILL --mount-proc --propagation private -- /bin/bash "$0" in
 fi
 bad=0; ok() { echo "ok   $1"; }; no() { echo "FAIL $1"; bad=1; }
-t=/tmp/walls.$$; mkdir -p $t; cp "$src"/{walls.sh,probe.py,proxy.py,film.py} "$src/tests/walls_attack.py" "$src/tests/walls_proxy.py" $t/
+t=$(mktemp -d /tmp/walls.XXXXXX); chmod 0755 $t; cp "$src"/{walls.sh,probe.py,proxy.py,film.py} "$src/tests/walls_attack.py" "$src/tests/walls_proxy.py" $t/
 rc=$(cat /etc/resolv.conf); mount -t tmpfs none /mnt      # the big drives of a WSL machine are not part of this
 r=$(readlink -m /etc/resolv.conf); mkdir -p "$(dirname "$r")"; [ -e "$r" ] || printf "%s\n" "$rc" > "$r"
 printf "LABEL=cloudimg-rootfs / ext4 discard,commit=30,errors=remount-ro 0 1\n" > $t/fstab     # as on the runner
 mount --bind $t/fstab /etc/fstab || no "no stand-in fstab"
+# snap packages with device files, as on some of the runner's machines
+if [ -d /snap ]; then mount -t tmpfs -o mode=0755 none /snap; mkdir -p /snap/core/1; touch /snap/core/1/null; mount --bind /dev/null /snap/core/1/null; fi
 mount -t tmpfs -o mode=0755 none /opt; mkdir -p /opt/pp /opt/shim /opt/box/w/{home,tmp,film} /opt/box/proxy /opt/box/open
 cp $t/* /opt/pp/; rm -rf $t; chmod 0777 /opt/pp /opt/box/open; chmod 0666 /opt/pp/film.py      # as open as the runner image was
 printf '#!/bin/bash\na=(); for x in "$@"; do [ "$x" = --clear-groups ] && x=--keep-groups; a+=("$x"); done\nexec /usr/bin/setpriv "${a[@]}"\n' > /opt/shim/setpriv
