@@ -308,11 +308,40 @@ def timing(old, new):
 
 
 def reveal_matches(template, script):
-    """The counts on the cards are the fact-checked ones."""
+    """The labels, counts and winner are the fact-checked ones, word for word: "ice" is not "blue ice"."""
     want = sorted((norm(s["label"]), float(s["count"])) for s in script["reveal"]["sides"])
     got = sorted((norm(s["label"]), float(s["count"])) for s in template["reveal"]["sides"])
     if want != got or norm(template["reveal"]["winner"]) != norm(script["reveal"]["winner"]):
-        raise Bad("lines.json: the reveal's sides, counts or winner differ from the checked script")
+        raise Bad("lines.json: the reveal's sides, counts or winner differ from the checked script, which has " + "; ".join(
+            f"{x['label']}: {x['count']}" for x in script["reveal"]["sides"]) + f"; winner {script['reveal']['winner']}")
+
+
+REVEAL_FROM = 12        # seconds
+
+
+def accept(folder, given, script):
+    """The rules for a builder's files that need no program. Returns (scene, sound, lines, cards)."""
+    def data(name, limit):
+        p = Path(folder) / name
+        if p.is_symlink() or not p.is_file() or p.stat().st_size > limit:
+            raise Bad(f"{name}: is missing, too large or not a plain file")
+        return p.read_bytes()
+    scene = source(data("scene.py", 1 << 20), 600_000, "scene.py")
+    sound = source(data("sound.py", 1 << 20), 200_000, "sound.py")
+    new = timing(given, json_file(Path(folder) / "lines.json"))
+    reveal_matches(new["template"], script)
+    cards = overlays(json_file(Path(folder) / "overlays.json"), [x["id"] for x in new["lines"]], new["events"])
+    card_numbers(cards, script)
+    return scene, sound, new, cards
+
+
+def accept_times(new, laid):
+    total, at = laid["total"], new["template"]["reveal"]["t0"]
+    at = laid.get("events", {}).get(at, at) if isinstance(at, str) else at
+    if isinstance(at, (int, float)) and at < REVEAL_FROM:      # no film from here has an exception
+        raise Bad(f"the reveal starts at {at:.2f} s; it must start at {REVEAL_FROM} s or later")
+    if not 26.1 <= total <= 28.95:
+        raise Bad(f"the film runs {total} s; it must run 26.2 to 28.9 s")
 
 
 COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
@@ -512,3 +541,18 @@ def craft_answers(craft, issues, pops):
     if bad and not any(x["kind"] in BLOCKING for x in craft["must_fix"]):
         return "a fault was found but it is not in the must-fix list"
     return ""
+
+
+if __name__ == "__main__":      # checks.py accept <film folder> <the lines.json it was given>: the builder's own look at these rules
+    import sys
+    f = Path(sys.argv[2])
+    try:
+        lines = json_file(f / "lines.json")
+        extra = {"question_opening_ok", "reveal_from"} & set(lines.get("template") or {}) if isinstance(lines, dict) else ()
+        if extra:
+            raise Bad(f"lines.json: the template has {sorted(extra)}, which is thrown away here")
+        accept_times(accept(f, json_file(sys.argv[3]), json_file(f / "script.json"))[2], json_file(f / "timeline.json"))
+    except (Bad, OSError) as e:
+        print(f"ACCEPT FAIL {e}")
+        sys.exit(1)
+    print("ACCEPT OK")

@@ -48,7 +48,6 @@ STAGE_MINUTES = {"write": 170, "scene": 280, "judge": 110}
 VIEWERS = 12
 FPS = 60
 CRAFT_PASS = 4.0
-REVEAL_FROM = 12        # seconds
 PAUSE_HOURS = 3         # after a confirmed usage limit
 STALL_HOURS = 24
 NEXT = {"reserved": "write", "written": "voice", "voiced": "scene", "scened": "render", "framed": "finish",
@@ -259,6 +258,7 @@ def give(st, s, stage, out, tmp):
         put_tree(k, b / "kit", ["lib", "examples", "brief.md", "bible.md"])
         put_tree(k / "prompts", b, ["scene.md"])
         film(st, s, b / "film")
+        st.download(wk(s, "lines.json"), b / "given.json")      # what scene-check compares with; ours decides again later
         wip = st.get(wk(s, "wip.tar"))
         if wip:                                        # the last try stopped half way: carry on from its files
             box.unpack(wip, b / "film", allow=lambda n: n in WIP)
@@ -707,26 +707,16 @@ def cmd_stage(a, st, s, tmp):
         folder = tmp / "film"
         film(st, s, folder)
         try:
-            scene = C.source(no_link(got / "scene.py", 1 << 20), 600_000, "scene.py")
-            sound = C.source(no_link(got / "sound.py", 1 << 20), 200_000, "sound.py")
-            old = S.get_json(st, wk(s, "lines.json"))
-            new = C.timing(old, C.json_file(got / "lines.json"))
-            C.reveal_matches(new["template"], S.get_json(st, wk(s, "script.json")))
-            cards = C.overlays(C.json_file(got / "overlays.json"), [x["id"] for x in new["lines"]], new["events"])
+            scene, sound, new, cards = C.accept(got, S.get_json(st, wk(s, "lines.json")), S.get_json(st, wk(s, "script.json")))
             (folder / "scene.py").write_bytes(scene)
             (folder / "sound.py").write_bytes(sound)
-            C.card_numbers(cards, S.get_json(st, wk(s, "script.json")))
             wj(folder / "overlays.json", cards)
             wj(folder / "lines.json", new)
             must([sys.executable, k / "lib/timeline.py", folder], "timeline")
             must([sys.executable, k / "lib/template_check.py", folder], "template check")
             laid = rj(folder / "timeline.json")
-            total, at = laid["total"], new["template"]["reveal"]["t0"]
-            at = laid.get("events", {}).get(at, at) if isinstance(at, str) else at
-            if isinstance(at, (int, float)) and at < REVEAL_FROM:      # no film from here has an exception
-                raise C.Bad(f"the reveal starts at {at:.2f} s; it must start at {REVEAL_FROM} s or later")
-            if not 26.1 <= total <= 28.95:
-                raise C.Bad(f"the film runs {total} s; it must run 26.2 to 28.9 s")
+            total = laid["total"]
+            C.accept_times(new, laid)
         except (C.Bad, Problem) as e:
             s["scene_problem"] = str(e)[:1200]
             keep_wip(st, s, got)

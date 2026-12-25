@@ -1,8 +1,11 @@
 #!/bin/bash
-# The film's own rules, then the independent checker on the built file.
+# The film's own rules, the independent checker on the built file, then the rules for accepting the files.
+bad=0
 scene-build || exit 1
 cd "$PP_FILM" || exit 2
-xvfb-run -a "$PP_BLENDER" -b --disable-autoexec film.blend --python-exit-code 9 -P "$PP_BIN/film.py" -- "$PP_FILM" check > check.log 2>&1
-rc=$?
+xvfb-run -a "$PP_BLENDER" -b --disable-autoexec film.blend --python-exit-code 9 -P "$PP_BIN/film.py" -- "$PP_FILM" check > check.log 2>&1 || bad=1
 grep -E "^RULE|^SCENE RULES|^FILM ERROR|Error|Traceback" check.log
-exit $rc
+"$PP_PY" "$PP_LIB/timeline.py" "$PP_FILM" > accept.log 2>&1 && "$PP_PY" "$PP_LIB/template_check.py" "$PP_FILM" >> accept.log 2>&1 ||
+  { bad=1; grep -E "FAIL|rror" accept.log | tail -12; echo "ACCEPT FAIL timeline or template check"; }
+"$PP_PY" -I "$PP_BIN/checks.py" accept "$PP_FILM" "$PP_FILM/../given.json" || bad=1
+exit $bad

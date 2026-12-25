@@ -50,7 +50,7 @@ case "$mode" in
     done
     sudo rm -rf "$bin"
     sudo install -d -o root -g root -m 0755 "$bin" "$bin/bin" "$bin/requirements"
-    sudo install -o root -g root -m 0644 "$here"/{film,arms,box,proxy,probe,voices,ears}.py "$here/walls.sh" "$bin/"
+    sudo install -o root -g root -m 0644 "$here"/{film,checks,arms,box,proxy,probe,voices,ears}.py "$here/walls.sh" "$bin/"
     sudo install -o root -g root -m 0644 "$here"/requirements/{build,voice,ears}.txt "$bin/requirements/"
     sudo install -o root -g root -m 0755 "$here"/bin/* "$bin/bin/"
     t=/box/walls; mkdir -p "$t"
