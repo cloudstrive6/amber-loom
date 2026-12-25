@@ -1,9 +1,25 @@
 #!/usr/bin/env bash
 # Tools for the jobs, pinned. Usage: setup.sh base | blender | media | science | claude
 set -euo pipefail
-BLENDER_SHA=1188b95cc12321c770b631939f7c25a096910b6f884a990bf9c0f62d52b38aec
+BLENDER_SHA=EYi5XMEjIcdwtjGTn3wloJaRC2+ISpkL+cD2LVKziuw=    # sha256, base64
+BLENDER=Blender4.5/blender-4.5.0-linux-x64.tar.xz
 CLAUDE_SHA512=y3pQEBNAePKR6PDXqF7qRw1nP7CokRVdrDu4yfCncD3nI8wNwOSMBEgw/n/TP9c9K8riQgHYx2XzjEhPfyptjQ==
-get() { curl -sSfL --proto '=https' --retry 4 -o "$1" "$2"; }
+sha() { openssl dgst "-$1" -binary "$2" | base64 -w0; }
+# get FILE KIND SUM URL...: each address in turn, up to 3 rounds. curl does not retry a 403 by itself, and one refused
+# download once cost a render machine. Only the file with the pinned sum counts, wherever it came from.
+get() {
+  local f=$1 kind=$2 sum=$3 round url; shift 3
+  for round in 1 2 3; do
+    for url in "$@"; do
+      if curl -sSfL --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 400 --speed-limit 200000 --speed-time 30 -o "$f" "$url" \
+         && [ "$(sha "$kind" "$f")" = "$sum" ]; then return 0; fi
+      echo "no good file from ${url%%/release/*}"
+    done
+    [ "$round" = 3 ] || sleep $((round * ${GET_WAIT:-20}))
+  done
+  echo "download failed"; return 1
+}
+echo 'Acquire::Retries "4";' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
 sudo apt-get update -qq
 for part in "$@"; do case "$part" in
   base)       # the system's own Python seals and opens bundles
@@ -14,8 +30,8 @@ for part in "$@"; do case "$part" in
     sudo apt-get install -y -qq xvfb xauth libegl1 libgl1-mesa-dri libgl1 libxi6 libxxf86vm1 libxfixes3 libxrender1 \
       libxkbcommon0 libsm6 fonts-lato > /dev/null
     f=$(mktemp)
-    get "$f" https://download.blender.org/release/Blender4.5/blender-4.5.0-linux-x64.tar.xz
-    echo "$BLENDER_SHA  $f" | sha256sum -c --quiet
+    get "$f" sha256 "$BLENDER_SHA" "https://download.blender.org/release/$BLENDER" "https://mirrors.ocf.berkeley.edu/blender/release/$BLENDER" \
+      "https://mirror.clarkson.edu/blender/release/$BLENDER" "https://mirrors.dotsrc.org/blender/release/$BLENDER"
     sudo mkdir -p /opt/blender
     sudo tar -xJf "$f" -C /opt/blender --strip-components=1 --no-same-owner
     rm -f "$f"
@@ -28,8 +44,7 @@ for part in "$@"; do case "$part" in
     ;;
   claude)     # the program itself, checked, without npm's install scripts
     f=$(mktemp)
-    get "$f" "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-${CLAUDE_CODE_VERSION}.tgz"
-    [ "$(openssl dgst -sha512 -binary "$f" | base64 -w0)" = "$CLAUDE_SHA512" ] || { echo "Claude Code is not the pinned file"; exit 1; }
+    get "$f" sha512 "$CLAUDE_SHA512" "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-${CLAUDE_CODE_VERSION}.tgz"
     sudo mkdir -p /opt/claude/bin
     sudo tar -xzf "$f" -C /opt/claude/bin --strip-components=1 --no-same-owner package/claude
     sudo chmod 0755 /opt/claude/bin/claude

@@ -4,14 +4,22 @@ on:
     branches: [bench-box]
 permissions: { contents: read }
 jobs:
-  blender:
+  setup:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
-    steps: &start
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: { n: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] }
+    steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { persist-credentials: false }
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with: { python-version: "3.11" }
       - name: Test
-        env: { CLAUDE_CODE_OAUTH_TOKEN: "${{ github.job == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", CLAUDE_CODE_VERSION: "2.1.168", CLAUDE_BIN: /opt/claude/bin/claude, PP_FONT: /usr/share/fonts/truetype/lato/Lato-Black.ttf }
-        run: bash bench-box.sh ${{ github.job }}
+        env: { CLAUDE_CODE_VERSION: "2.1.168", GET_WAIT: "2" }
+        run: |
+          n=${{ matrix.n }}
+          block() { for h in "$@"; do echo "127.0.0.1 $h" | sudo tee -a /etc/hosts > /dev/null; done; }
+          [ $n -lt 4 ] || block download.blender.org
+          [ $n -lt 6 ] || block mirrors.ocf.berkeley.edu
+          [ $n -lt 8 ] || block mirror.clarkson.edu
+          bash studio/setup.sh base blender science claude
+          /opt/blender/blender --version | head -1; bash studio/sandbox.sh setup; echo "SETUP OK $n in $SECONDS s"
