@@ -1,6 +1,6 @@
 {
  "enabled": true,
- "new_per_day": 3,
+ "new_per_day": 4,
  "waiting_max": 6,
  "day_minutes": 400,
  "takes": 5,

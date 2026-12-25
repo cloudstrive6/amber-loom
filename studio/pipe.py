@@ -50,6 +50,14 @@ FPS = 60
 CRAFT_PASS = 4.0
 PAUSE_HOURS = 3         # after a confirmed usage limit
 STALL_HOURS = 24
+NEW_COPY = ("`new_copy`: when a must-fix has `where` copy, give the whole corrected title and caption here, true to what the film shows "
+            "and to the checked facts, in the same style, with no new claim, no number that is not already there, no hashtag and no dash. "
+            "Leave a text that is right as an empty string, and leave both empty when no must-fix has `where` copy. They stand now as: ")
+WHO_IS_THERE = ("\n\n## Who is in the picture proves the rule\nPut in each shot only the characters its plan names. When the film says a place is "
+                "empty, far away or unloaded, nobody stands there, not even the one who explains it, and no clock or count on screen may "
+                "do the opposite of what is being said.\n")
+WHO_DOES_IT = ("\n\n## Before you answer\nRead the title and the caption against `shots`: each action in them must be done by the character "
+               "who does it on screen. A film whose title credits the wrong character is refused.")
 NEXT = {"reserved": "write", "written": "voice", "voiced": "scene", "scened": "render", "framed": "finish",
         "finished": "judge", "judged": "decide", "ready": "book"}
 SCORE_ERRORS = [
@@ -301,7 +309,7 @@ def give(st, s, stage, out, tmp):
                  for c in rj(k / "vault/skills/global/virality-team/rubric.json")["criteria"]]   # never the weights
         wj(b / "ctx.json", {"subject": subject(st, s, *films(st, s, tmp / "films")), "copy": copy, "areas": areas, "facts": script["facts"], "reveal": script["reveal"],
                             "shots": script["shots"], "transcript": tech["transcript"], "sound": tech["sound"],
-                            "duration": tech["duration"], "pops": tech["pops"]})
+                            "duration": tech["duration"], "pops": tech["pops"], "bare": {x: script[x] for x in ("title", "caption")}})
         put_tree(k / "prompts", b / "prompts", ["panel.md", "craft.md"])
     else:
         raise Problem("unknown stage")
@@ -506,7 +514,7 @@ def cmd_write(a, work, res):
     base = (prompt(work, "write") + "\n\n## Lessons from earlier films\n" + "\n".join("- " + x for x in ctx["lessons"]) +
             "\n\n## Titles and topics already used (never repeat one, or its mechanic)\n" +
             "\n".join("- " + x for x in ctx["past"]) +
-            "\n\n## Another channel's titles (never come close to one)\n" + "\n".join("- " + x for x in ctx["reference"]))
+            "\n\n## Another channel's titles (never come close to one)\n" + "\n".join("- " + x for x in ctx["reference"]) + WHO_DOES_IT)
     past = ctx["past"] + ctx["reference"]
     note, script, checks_ = "", None, 0
     web = ("WebSearch", "WebFetch")
@@ -680,7 +688,7 @@ def cmd_pick(a, st, s, tmp):
 def cmd_scene(a, work, res):
     box = ["bash", str(HERE / "sandbox.sh")]
     prefix = json.loads(os.environ.get("PP_SANDBOX_AI", "[]")) or [*box, "ai", str(work)]
-    agent.build((work / "scene.md").read_text(encoding="utf-8"), HERE, prefix=prefix, turns=600,
+    agent.build((work / "scene.md").read_text(encoding="utf-8") + WHO_IS_THERE, HERE, prefix=prefix, turns=600,
                 timeout=int(os.environ.get("PP_SCENE_SECONDS", 4.5 * 3600)),
                 sock=json.loads(os.environ.get("PP_SOCK", '"/box/proxy/sock"')), halt=() if os.environ.get("PP_SANDBOX_AI") else [*box, "stop"])
     # the machine checks again, without the login: the builder's own word is not enough
@@ -1015,7 +1023,7 @@ def cmd_judge(a, work, res):
                          json.dumps({"facts": ctx["facts"], "reveal": ctx["reveal"], "planned_shots": ctx["shots"]}, ensure_ascii=False) +
                          "\n\nMeasured sound:\n" + json.dumps(ctx["sound"]) + "\n\nRaised issues to answer, each by its id:\n" +
                          json.dumps(issues, ensure_ascii=False) + "\n\nOne-frame changes to answer, each by its frame number:\n" +
-                         json.dumps(ctx["pops"]), C.craft_schema(), images=[look / x["file"] for x in every], turns=4,
+                         json.dumps(ctx["pops"]) + "\n\n" + NEW_COPY + json.dumps(ctx["bare"], ensure_ascii=False), C.craft_schema(), images=[look / x["file"] for x in every], turns=4,
                          timeout=2700, handover=False)
     wj(res / "craft.json", craft)               # before the check below: a fault in it counts even if the review is not complete
     wrong = C.craft_answers(craft, [x["id"] for x in issues], ctx["pops"])
@@ -1060,7 +1068,7 @@ def cmd_decide(a, st, s, tmp):
         save(st, s)
         raise Problem("the film, the script or the post changed after its verdict")
     panel = agent.check(rj_store(st, s, f"panel-v{v}.json"), C.panel_schema(areas, VIEWERS))
-    craft = agent.check(rj_store(st, s, f"craft-v{v}.json"), C.craft_schema())
+    craft = agent.check({"new_copy": {"title": "", "caption": ""}, **rj_store(st, s, f"craft-v{v}.json")}, C.craft_schema())   # older verdicts have none
     if not s.get("lessons_v") == v:
         base = S.get_json(st, "lessons.json", None) or rj(k / "lessons.json")
         S.put_json(st, "lessons.json", (base + [f"{x} ({s['id']})" for x in panel["lessons"]])[-40:])
@@ -1070,9 +1078,33 @@ def cmd_decide(a, st, s, tmp):
     block = [x for x in craft["must_fix"] if x["kind"] in C.BLOCKING]
     if C.beyond_the_picture(panel, craft) and s.pop("fallback", None):      # that holds for the earlier version of it too
         save(st, s)
-    if any(x["where"] in ("words", "copy") for x in block):      # the spoken words and the copy are fixed by now
+    if any(x["where"] == "words" for x in block):               # the spoken words are fixed by now
         raise Stop("a blocking fault that a new scene cannot mend: " + "; ".join(x["problem"] for x in block)[:900])
     faults = C.verdict_faults(panel, craft)
+    if any(x["where"] == "copy" for x in block):
+        if s["fix_rounds"] >= FIX_ROUNDS:
+            raise Stop("the title or caption is still wrong after the fix round: " + "; ".join(x["problem"] for x in block)[:900])
+        past = rj(k / "history.json")
+        try:
+            script = C.mend_copy(rj_store(st, s, "script.json"), craft["new_copy"], cfg_of(k),
+                                 past["own"] + past["reference"] + [x["title"] for x in items(st) if x.get("title") and x["num"] != s["num"]])
+            agent.check(script, C.script_schema(cfg_of(k)))
+        except (C.Bad, agent.Failed) as e:
+            raise Stop(f"{e}. The fault: " + "; ".join(x["problem"] for x in block)[:600])
+        S.put_json(st, wk(s, "script.json"), script)
+        S.put_json(st, wk(s, "copy.json"), C.copy_of(script, cfg_of(k), s["id"]))
+        s["title"] = script["title"]
+        s.pop("fallback", None)                 # no earlier film was judged with these words
+        log(s, "the title or caption was wrong and is replaced")
+        save(st, s)
+        if score >= CRAFT_PASS and C.only_the_copy(panel, craft):
+            s["fix_rounds"] += 1                # the film itself is right: new judges see it with the new words
+            s["step"] = "finished"
+            save(st, s)
+            out_var(ready="no")
+            return 0
+        faults = [f"[{x['kind']}, {x['where']}, frames {x['frames']}] {x['problem']} Change: {x['change']}" for x in block if x["where"] != "copy"] + \
+                 [x for x in faults if not x.startswith("[")] + ["The title and the caption were wrong too; they are already corrected."]
     low = [f"Craft score {score}, {CRAFT_PASS} needed. {n}: {craft['evidence'][n]}" for n in C.CRAFT_AREAS if craft["scores"][n] < CRAFT_PASS]
     if faults or (score < CRAFT_PASS and s["fix_rounds"] < FIX_ROUNDS):
         if not faults:                          # nothing is wrong with it: if the fix round comes to nothing, this one goes out

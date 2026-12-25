@@ -550,6 +550,83 @@ class Flow(unittest.TestCase):
         self.ai(*self.good()[:4], {"say": K.craft(4.6, [K.fault("wrong_fact", "words")])})
         self.assertEqual(self.go()["step"], "skipped")
 
+    def wrong_copy(self, title="", caption="", score=4.4, more=(), **kw):
+        c = K.craft(score, [K.fault("misleading", "copy"), *more], **kw)
+        c["gates"]["not_misleading"] = False
+        return {"say": {**c, "new_copy": {"title": title, "caption": caption}}}
+
+    def test_a_wrong_title_is_mended_and_judged_again(self):
+        new = "Why Did Bo Follow Ada Onto Thin Harbour Water?"
+        self.ai(*self.good()[:4], self.wrong_copy(new, "Would you have followed her?"))
+        s = self.go()
+        self.assertEqual((s["step"], s["scene_v"], s["fix_rounds"], s["title"]), ("finished", 1, 1, new), s["log"])
+        copy = S.get_json(self.st, pipe.wk(s, "copy.json"))
+        self.assertEqual(copy["title"], new)
+        self.assertTrue(copy["caption"].startswith("Would you have followed her? #"))
+        self.assertIn(K.CFG["disclaimer"], copy["description"])
+        self.assertEqual(FakePlatforms.world["yt"], [])                       # never booked on the old verdict
+        self.ai({"say": K.panel()}, {"say": K.craft()})
+        s = self.go()
+        self.assertEqual((s["step"], s["ai_calls"], FakePlatforms.world["yt"][0]["title"]), ("booked", 7, new), s["log"])
+        self.assertIn(new, self.calls()[0]["ask"])                            # the new judges read the new words
+
+    def test_a_mended_title_never_brings_back_another_film(self):
+        # a low score with a wrong title: the film goes to a new scene, and no copy of it is kept as "the good one"
+        self.ai(*self.good()[:4], self.wrong_copy("Why Did Bo Follow Ada Onto Thin Harbour Water?", score=3.9, honest=4.2))
+        s = self.go()
+        self.assertEqual((s["step"], s["scene_v"], s.get("fallback")), ("voiced", 2, None), s["log"])
+        self.ai(self.scene(), {"say": K.panel()}, {"say": K.craft(4.5, [K.fault()])})
+        s = self.go()
+        self.assertEqual((s["step"], FakePlatforms.world["yt"]), ("skipped", []), s["log"])
+
+    def test_a_wrong_title_never_hides_another_no(self):
+        new = "Why Did Bo Follow Ada Onto Thin Harbour Water?"
+        yes = K.panel()["gates"]
+        for name, panel, craft in (("safe", K.panel(gates={**yes, "safe": False}), {}), ("copied", K.panel(gates={**yes, "not_copied": False}), {}),
+                                   ("pop", K.panel(), {"pops": [{"frame": f, "fault": f == 12, "what": "the arm jumps away"} for f in K.POPS]}),
+                                   ("issues", K.panel(trust_issues=["the title is not what happens", "the count looks false to me"]),
+                                    {"answers": [{"id": i, "real": True, "why": "it is false as it stands"} for i in ("T1", "T2")]})):
+            with self.subTest(name):
+                self.tearDown(); self.setUp()
+                self.ai(*self.good()[:3], {"say": panel}, self.wrong_copy(new, **craft))
+                s = self.go()
+                self.assertEqual((s["step"], s["scene_v"]), ("voiced", 2), s["log"])      # a new scene, never the same film again
+
+    def test_a_verdict_from_before_new_copy_still_counts(self):
+        self.ai(*self.good())
+        s = self.go(stop_after="judge")
+        with mock.patch.object(pipe, "rj_store", side_effect=lambda st, s, n, f=pipe.rj_store: {k: v for k, v in f(st, s, n).items() if k != "new_copy"}):
+            rc, _ = self.cmd("decide", "--num", s["num"], "--box", self.r / "in")
+        self.assertEqual((rc, self.state()["step"]), (0, "ready"))
+
+    def test_a_title_that_is_wrong_twice_ends_the_short(self):
+        self.ai(*self.good()[:4], self.wrong_copy("Why Did Bo Follow Ada Onto Thin Harbour Water?"))
+        self.go()
+        self.ai({"say": K.panel()}, self.wrong_copy("Why Did Bo Shout At The Lighthouse Keeper?"))
+        self.assertEqual((self.go()["step"], FakePlatforms.world["yt"]), ("skipped", []))
+
+    def test_a_wrong_title_and_a_wrong_picture_are_both_mended(self):
+        new = "Why Did Bo Follow Ada Onto Thin Harbour Water?"
+        self.ai(*self.good()[:4], self.wrong_copy(new, more=[K.fault("misleading")], honest=3.6))
+        s = self.go()
+        self.assertEqual((s["step"], s["scene_v"], s["fix_rounds"], s["title"]), ("voiced", 2, 1, new), s["log"])
+        notes = " ".join(S.get_json(self.st, pipe.wk(s, "notes.json")))
+        self.assertIn("misleading, picture", notes)
+        self.assertNotIn("misleading, copy", notes)
+        self.ai(*self.good()[2:])
+        s = self.go()
+        self.assertEqual((s["step"], FakePlatforms.world["yt"][0]["title"]), ("booked", new), s["log"])
+
+    def test_a_new_title_must_pass_the_rules(self):
+        for title, caption, more in (("", "", ()), ("Why Did Ada Sail 300 Blocks Of Ice?", "", ()), ("Why Did Bo Follow Ada " + chr(0x2014) + " Twice?", "", ()),
+                                     ("", "Look #here please, would you?", ()), ("Why Did Bo Sail Twice As Fast?", "", ()), ("Why Did Bo Follow Ada Out There?", "", [K.fault("wrong_fact", "words")])):
+            with self.subTest(title=title, caption=caption):
+                self.tearDown(); self.setUp()
+                self.ai(*self.good()[:4], self.wrong_copy(title, caption, more=list(more)))
+                s = self.go()
+                self.assertEqual((s["step"], FakePlatforms.world["yt"]), ("skipped", []), s["log"])
+                self.assertEqual(s["title"], K.script()["title"])
+
     def test_a_raised_issue_must_be_answered(self):
         self.ai(*self.good()[:3], {"say": K.panel(trust_issues=["the count looks false to me"])}, {"say": K.craft()})
         s = self.go()

@@ -92,7 +92,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(set(on), {"schedule", "workflow_dispatch"})
         self.assertEqual(on["schedule"], [{"cron": "23 * * * *"}])
         self.assertEqual(json.loads((ROOT / "studio.json").read_text()),
-                         {"enabled": True, "new_per_day": 3, "waiting_max": 6, "day_minutes": 400, "takes": 5, "render_jobs": 12})
+                         {"enabled": True, "new_per_day": 4, "waiting_max": 6, "day_minutes": 400, "takes": 5, "render_jobs": 12})
 
     def test_inputs_never_enter_a_shell_line(self):
         for v in JOBS.values():

@@ -68,7 +68,7 @@ POPS = [12, 40]
 def craft(score=4.3, must_fix=(), answers=(), pops=None, **scores):
     six = ("timing", "phone", "acting", "honest", "sound", "original")
     return {"gates": dict(YES), "scores": {**{a: score for a in six}, **scores}, "evidence": {a: "frames 1 to 40 read clearly" for a in six},
-            "must_fix": list(must_fix), "answers": list(answers),
+            "must_fix": list(must_fix), "answers": list(answers), "new_copy": {"title": "", "caption": ""},
             "pops": [{"frame": f, "fault": False, "what": "a splash of water"} for f in POPS] if pops is None else pops}
 
 

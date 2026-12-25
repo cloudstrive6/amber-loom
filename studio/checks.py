@@ -528,7 +528,34 @@ def craft_schema():
         "answers": {"type": "array", "maxItems": 12, "items": obj({
             "id": _str(1, 6), "real": {"type": "boolean"}, "why": _str(5, 500)})},
         "pops": {"type": "array", "maxItems": POPS, "items": obj({
-            "frame": {"type": "integer", "minimum": 1}, "fault": {"type": "boolean"}, "what": _str(3, 200)})}})
+            "frame": {"type": "integer", "minimum": 1}, "fault": {"type": "boolean"}, "what": _str(3, 200)})},
+        "new_copy": obj({"title": _str(0, 100), "caption": _str(0, 600)})})
+
+
+MANY = re.compile(r"\b(?:twice|thrice|half|halves|double[sd]?|triple[sd]?|quarter|dozens?|hundreds?|thousands?|millions?|never|always|every|all)\b", re.I)
+
+
+def only_the_copy(panel, craft):
+    """Is the title or caption the only thing anybody found wrong? Only then may the same film go to new judges without a new scene."""
+    copy = [x for x in craft["must_fix"] if x["kind"] in BLOCKING]
+    return all(x["where"] == "copy" for x in copy) and _num(craft["scores"].get("honest"), HONEST_MIN, 5) and \
+        all(v["gates"].get(g) is True for v in (panel, craft) for g in GATES if g not in ("facts_true", "not_misleading")) and \
+        not any(x["fault"] for x in craft["pops"]) and sum(1 for x in craft["answers"] if x["real"]) <= len(copy)
+
+
+def mend_copy(p, new, cfg, past):
+    """The script with the craft reviewer's title and caption, for a post that says something the film does not show. They pass the
+    writer's own rules, bring no number that was not checked there, and other judges see them before anything is booked."""
+    got = {k: new[k].strip() for k in ("title", "caption") if new[k].strip() and new[k].strip() != p[k].strip()}
+    if not got:
+        raise Bad("the reviewer gave no other title or caption")
+    q = {**p, **got}
+    e = [f"the new {k} has a number that was not checked: {', '.join(f'{x:g}' for x in sorted(lost))}" for k in got if (lost := numbers(q[k]) - numbers(p[k]))]
+    e += [f'the new {k} says "{w}", which was not checked' for k in got for w in sorted({x.lower() for x in MANY.findall(q[k])} - {x.lower() for x in MANY.findall(p[k])})]
+    e += script_errors(q, cfg, past)
+    if e:
+        raise Bad("the new title or caption breaks a rule: " + "; ".join(e))
+    return q
 
 
 def craft_answers(craft, issues, pops):
