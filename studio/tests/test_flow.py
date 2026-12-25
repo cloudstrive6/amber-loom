@@ -592,6 +592,25 @@ class Flow(unittest.TestCase):
         self.go()
         self.assertEqual((self.stage, pipe.items(self.st)), ("none", []))   # the other publisher's bookings count too
 
+    def test_day_minutes_stop_new_shorts_only(self):
+        pipe.wj(self.d / "studio.json", {**self.set, "day_minutes": 100})
+        self.ai(*self.good())
+        self.go()
+        s = pipe.items(self.st)[0]
+        self.assertEqual(s["step"], "booked")
+        s["ai_minutes"] = 100
+        pipe.save(self.st, s)
+        self.go(stop_after="reserve")
+        self.assertEqual((self.stage, len(pipe.items(self.st))), ("none", 1))
+        s["step"] = "ready"                                                 # work already begun is always finished
+        pipe.save(self.st, s)
+        self.go(stop_after="reserve")
+        self.assertEqual(self.stage, "book")
+        s["step"], s["created"] = "booked", (book.now() - dt.timedelta(hours=25)).isoformat()
+        pipe.save(self.st, s)
+        self.go(stop_after="reserve")
+        self.assertEqual((self.stage, len(pipe.items(self.st))), ("write", 2))
+
     def test_unreadable_settings_mean_off(self):
         (self.d / "studio.json").write_text("{", encoding="utf-8")
         self.go()

@@ -52,14 +52,16 @@ def req(url, data=None, method=None, headers=None, timeout=300):
         raise RuntimeError(f"HTTP {e.code} from {url.split('?')[0]}: {e.read()[:500]!r}") from None
 
 
-def telegram(text: str) -> None:
+def telegram(text: str) -> bool:
     tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     # the text is never printed: the run logs of a public repo are public
     if tok and chat and not DRY:
         try:
             req(f"https://api.telegram.org/bot{tok}/sendMessage", {"chat_id": chat, "text": text[:4000]})
+            return True
         except Exception as e:  # a failed notice must never stop posting
             print("telegram notice failed:", type(e).__name__)
+    return False
 
 
 STATE = HERE / "state.enc"     # post state, encrypted with STATE_KEY because the repo is public
@@ -203,7 +205,7 @@ def tiktok_post(video: Path, caption: str, st: dict) -> dict:
 S: dict = {}
 
 
-def save() -> None:
+def save(why: str = "social: post state") -> None:
     """Write state.json and, on GitHub Actions, commit and push it at once, so a later or cancelled run never
     repeats a post that already went out."""
     global _LAST
@@ -219,7 +221,7 @@ def save() -> None:
     if git("diff", "--cached", "--quiet").returncode == 0:
         return
     git("-c", "user.name=poster-bot", "-c", f"user.email={os.environ.get('GITHUB_REPOSITORY_OWNER_ID', '0')}"
-        f"+{os.environ.get('GITHUB_REPOSITORY_OWNER', 'bot')}@users.noreply.github.com", "commit", "-q", "-m", "social: post state")
+        f"+{os.environ.get('GITHUB_REPOSITORY_OWNER', 'bot')}@users.noreply.github.com", "commit", "-q", "-m", why)
     for _ in range(3):   # only this workflow writes state.json and runs never overlap (concurrency group)
         if git("pull", "--rebase", "-q").returncode == 0 and git("push", "-q").returncode == 0:
             return
@@ -253,13 +255,29 @@ def backoff_ok(st: dict, k: str, now: dt.datetime) -> bool:
     return not nxt or dt.datetime.fromisoformat(nxt) <= now
 
 
+def alarm(posts: list[dict], now: dt.datetime) -> None:
+    """The studio that makes the shorts looks just as calm when it is off or broken as when it has nothing to do. So this job,
+    which has its own timer, says once a day when no short has a slot in the next 24 hours."""
+    try:
+        if any(now < dt.datetime.fromisoformat(p["at"]) <= now + dt.timedelta(hours=24) for p in posts):
+            return
+        a = S.setdefault("_alarm", {})
+        if a.get("day") != now.date().isoformat() and telegram(f"{LABEL}: no Short is lined up for the next 24 hours. The studio may have stopped."):
+            a["day"] = now.date().isoformat()
+            save("notice: state")        # not "social:", which the outside watcher counts as a post
+    except Exception as e:      # a notice must never stop posting
+        print("alarm failed:", type(e).__name__)
+
+
 def run() -> int:
     global S
     S = load_state()
     now = dt.datetime.now(dt.timezone.utc)
     failed = done = 0
     t0 = time.time()
-    for p in due_posts():
+    posts = due_posts()
+    alarm(posts, now)
+    for p in posts:
         if done >= PER_RUN or time.time() - t0 > 15 * 60:
             print("per-run cap reached; the rest go next run", flush=True)   # one short can take ~27 min
             break

@@ -28,7 +28,7 @@ short whose slot has passed to Instagram and TikTok.
 | fail | counts the try, tells the owner once | store, `STATE_KEY`, notice |
 
 - Settings: `studio.json`. `enabled` is the off switch, `new_per_day` the daily cap, `waiting_max` how many booked films may
-  wait. Only the word `true` turns it on; a file that cannot be read means off.
+  wait. No new film starts while films begun in the last 24 hours have used `day_minutes` of model time. Only the word `true` turns it on; a file that cannot be read means off.
 - A step is tried twice, then the film is skipped. A usage limit pauses it, at most three times per step. A film gets at most 14
   AI calls (refused ones count), 720 minutes of model time, two render runs per scene version and one fix round.
 - A low score alone never drops a film: after its one fix round it is booked with the owner's standing override. A no from
@@ -44,8 +44,8 @@ short whose slot has passed to Instagram and TikTok.
   the job if any wall is missing. Only sealed files leave: each upload is preceded by a look at every file.
 - Packages: exact versions with hashes in `studio/requirements`. To renew them, edit `in/*.in` and run `uv pip compile` with
   `--generate-hashes --python-version 3.11 --python-platform x86_64-manylinux_2_28`. Actions are pinned by commit.
-- Every run starts at the last finished step, so running it often is safe. An outside timer starts it through
-  `workflow_dispatch`; the schedule in the file is the fallback.
+- Every run starts at the last finished step, so running it often is safe. The schedule in the file starts
+  it every hour; an outside timer can do so too, through `workflow_dispatch`.
 - Test run: start it by hand with `dry_run` on. It makes a real film, posts nothing, keeps its work apart, and its run name
   starts with `[no-post]`. `force` makes one real run while the studio is off.
 - Nothing private is in this repo. The private kit is pinned by the variable `KIT_SHA`; any other copy is refused. Bundles

@@ -92,7 +92,7 @@ def out_var(**kw):
 
 
 def settings():
-    d = {"enabled": False, "new_per_day": 1, "waiting_max": 3, "takes": 5, "render_jobs": 12}
+    d = {"enabled": False, "new_per_day": 1, "waiting_max": 3, "day_minutes": 400, "takes": 5, "render_jobs": 12}
     try:
         d.update(json.loads((Path(os.environ.get("PP_SETTINGS") or REPO / "studio.json")).read_text(encoding="utf-8")))
     except (OSError, ValueError):
@@ -374,6 +374,11 @@ def cmd_reserve(a):
         if sum(1 for x in all_ if x["created"][:10] == t.date().isoformat()) >= int(cfg["new_per_day"]):
             out_var(stage="none")
             print("today's number of new Shorts is reached")
+            return 0
+        # the Claude plan is shared: Shorts begun in the last 24 hours may not have used more than this before another begins
+        if sum(x.get("ai_minutes", 0) for x in all_ if t - dt.datetime.fromisoformat(x["created"]) < dt.timedelta(hours=24)) >= int(cfg["day_minutes"]):
+            out_var(stage="none")
+            print("the day's model time is used")
             return 0
         import book
         ahead = 0 if dry() else book.waiting(all_, t)

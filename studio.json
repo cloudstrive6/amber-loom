@@ -1,7 +1,8 @@
 {
- "enabled": false,
+ "enabled": true,
  "new_per_day": 3,
- "waiting_max": 3,
+ "waiting_max": 6,
+ "day_minutes": 400,
  "takes": 5,
  "render_jobs": 12
 }

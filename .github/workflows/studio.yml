@@ -17,9 +17,9 @@ name: studio
 run-name: "${{ inputs.dry_run && '[no-post] ' || '' }}studio"
 
 on:
-  # outside timer: a cron-job.org job starts this through workflow_dispatch; the schedule is only the fallback
+  # every hour: a run that finds nothing to do ends at once, and one that comes while another works waits for it
   schedule:
-    - cron: "23 */3 * * *"
+    - cron: "23 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
