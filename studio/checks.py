@@ -104,8 +104,8 @@ def fact_errors(p, fact, cfg):
             e.append(f"claim not supported: {c}")
         elif not primary(x["url"], cfg):
             e.append(f"no primary page for: {c}")
-        elif not 1 <= len(words(x["quote"])) <= 25:
-            e.append(f"no short quote from the page for: {c}")
+        elif not 1 <= (n := len(words(x["quote"]))) <= 25:
+            e.append(f"the page's words for it are {n}, and 1 to 25 are allowed, so split this claim or make it simpler: {c}")
         else:
             lost = numbers(c) - numbers(x["quote"] + " . " + x["working"])
             if lost:
