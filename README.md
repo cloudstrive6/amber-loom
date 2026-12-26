@@ -21,7 +21,7 @@ short whose slot has passed to Instagram and TikTok.
 | voice | speaks two lines a machine, up to five machines; the voice packages run as a separate user behind walls | `STATE_KEY` in the opening step only, before any package is installed; nothing after it |
 | scene | AI builds the film as a separate user behind walls | `STATE_KEY` in the opening step only; the AI login stays with the runner's user (`proxy.py`), the AI itself gets a stand-in value |
 | stage | checks the files the AI left | store, `STATE_KEY` |
-| render | up to eight machines run the AI-written code without network or keys; `film.py` inspects the built film first (`arms.py`: no arm whirls, snaps away for a frame or goes through a body) | `STATE_KEY` in the opening step only; nothing after it |
+| render | up to eight machines run the AI-written code without network or keys; `film.py` inspects the built film first (`arms.py`: no arm whirls, snaps away for a frame or goes through a body, and no prop blinks or jumps when it is swapped) | `STATE_KEY` in the opening step only; nothing after it |
 | finish | mix, 1080p and 1440p files, every machine check | store, `STATE_KEY` |
 | judge, decide | AI reviews the pictures; plain code decides | judge: `STATE_KEY` in the opening step only, AI login, backup worker's token; decide: store, `STATE_KEY` |
 | book | the only job with posting keys; no AI | posting keys, store, `STATE_KEY`, notice |

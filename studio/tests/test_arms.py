@@ -10,6 +10,7 @@ HERE = Path(__file__).resolve().parent
 STUDIO = HERE.parent
 BLENDER = os.environ.get("PP_BLENDER") or shutil.which("blender")
 BODY, SNAP, WHIRL, CAN = "no arm through a body", "arms never snap", "arms never whirl", "arms can be checked"
+PROPS = "props never blink or jump"
 
 
 class Arms(unittest.TestCase):
@@ -19,17 +20,21 @@ class Arms(unittest.TestCase):
                            capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-1500:])
         got = json.loads(next(x for x in r.stdout.splitlines() if x.startswith("ARMS "))[5:])
-        for name in ("good", "raised beside the head", "put away", "out of the picture"):
+        for name in ("good", "raised beside the head", "put away", "out of the picture", "prop swapped unseen", "prop shrinks and stays away",
+                     "prop turns into something else", "prop jumps at a cut", "prop steps along like a signal", "prop overlaps the next one", "prop resized while building", "prop jumps behind a wall"):
             self.assertTrue(all(got[name].values()), (name, got[name]))
         for name, broken in (("own head", BODY), ("own torso", BODY), ("somebody else", BODY), ("snap", SNAP), ("whirl", WHIRL), ("no hand to check", CAN)):
             self.assertFalse(got[name][broken], (name, got[name]))
+        for name in ("prop shrinks before the swap", "prop copy starts tiny", "prop copy starts elsewhere", "prop itself blinks",
+                     "prop itself is away for a frame", "prop blinks beside another one"):
+            self.assertEqual([k for k, ok in got[name].items() if not ok], [PROPS], (name, got[name]))
         self.assertFalse(got["own torso between two good keys"]["mid"])
 
     def test_film_uses_them_and_the_sandbox_has_them(self):
         film = (STUDIO / "film.py").read_text(encoding="utf-8")
         self.assertIn("watch.frame(f, cut, cam)", film)
         self.assertIn("for r in watch.rules():\n        rule(*r)", film)
-        self.assertIn("{film,arms,", (STUDIO / "sandbox.sh").read_text(encoding="utf-8"))
+        self.assertIn("{film,checks,arms,", (STUDIO / "sandbox.sh").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
