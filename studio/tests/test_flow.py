@@ -418,6 +418,117 @@ class Flow(unittest.TestCase):
         s = self.go()
         self.assertEqual((s["step"], self.calls()), ("skipped", []))
 
+    def set_calls(self, n):
+        s = self.state()
+        s["ai_calls"] = n
+        pipe.save(self.st, s)
+
+    def test_a_finished_film_is_judged_with_the_last_two_calls(self):
+        # c0004, 2026-12-26: repaired, rendered and measured, then dropped unseen for want of a spare third call
+        self.ai(*self.good()[:3])
+        self.go(stop_after="finish")
+        self.set_calls(pipe.AI_CALLS - 2)
+        self.ai({"say": K.panel()}, {"say": K.craft()})
+        s = self.go()
+        self.assertEqual((s["step"], s["ai_calls"]), ("booked", pipe.AI_CALLS), s["log"])
+
+    def test_one_call_left_is_not_enough_to_judge(self):
+        self.ai(*self.good()[:3])
+        self.go(stop_after="finish")
+        self.set_calls(pipe.AI_CALLS - 1)
+        self.ai()
+        s = self.go()
+        self.assertEqual((s["step"], s["ai_calls"], self.calls(), FakePlatforms.world["yt"]), ("skipped", pipe.AI_CALLS - 1, [], []))
+
+    def test_no_fix_round_that_could_not_be_judged(self):
+        # after its two judges a film may be sent back only when 3 calls are left: one scene, two judges
+        for left, step in ((5, "voiced"), (4, "skipped")):
+            with self.subTest(left=left):
+                self.ai(*self.good()[:3])
+                self.go(stop_after="finish")
+                self.set_calls(pipe.AI_CALLS - left)
+                self.ai({"say": K.panel()}, {"say": K.craft(4.4, [K.fault()])})
+                s = self.go()
+                self.assertEqual((s["step"], s["ai_calls"], FakePlatforms.world["yt"]), (step, pipe.AI_CALLS - left + 2, []), s["log"])
+                self.tearDown(); self.setUp()
+
+    def test_a_wrong_title_near_the_cap(self):
+        new = "Why Did Bo Follow Ada Onto Thin Harbour Water?"
+        for left, step in ((4, "finished"), (3, "skipped")):
+            with self.subTest(left=left):
+                self.ai(*self.good()[:3])
+                self.go(stop_after="finish")
+                self.set_calls(pipe.AI_CALLS - left)
+                self.ai({"say": K.panel()}, self.wrong_copy(new, "Would you have followed her?"))
+                s = self.go()
+                self.assertEqual((s["step"], FakePlatforms.world["yt"]), (step, []), s["log"])
+                self.tearDown(); self.setUp()
+
+    def test_only_a_low_score_near_the_cap_goes_out_and_teaches(self):
+        self.ai(*self.good()[:3])
+        self.go(stop_after="finish")
+        self.set_calls(pipe.AI_CALLS - 4)
+        self.ai({"say": K.panel()}, {"say": K.craft(3.9, honest=4.2)})
+        s = self.go()
+        self.assertEqual((s["step"], s["fix_rounds"]), ("booked", 0), s["log"])
+        self.assertTrue(s["approved"]["craft_override"])
+
+    def low_then(self, left_calls=None, minutes=None):
+        """A film with only a low score goes to its fix round, near a cap."""
+        self.ai(*self.good()[:3])
+        self.go(stop_after="finish")
+        s = self.state()
+        s.update({k: v for k, v in (("ai_calls", left_calls), ("ai_minutes", minutes)) if v is not None})
+        pipe.save(self.st, s)
+        self.ai({"say": K.panel()}, {"say": K.craft(3.9, honest=4.2)})
+        return self.go()
+
+    def test_a_scene_try_never_takes_the_calls_of_the_judges(self):
+        s = self.low_then(pipe.AI_CALLS - 5)
+        self.assertEqual((s["step"], s["scene_v"], s["ai_calls"]), ("voiced", 2, pipe.AI_CALLS - 3), s["log"])
+        self.ai({"error": "x"})                         # the new scene fails once: a second try would leave one call for two judges
+        self.go()
+        self.ai()
+        s = self.go()
+        self.assertEqual((s["step"], s["scene_v"]), ("judged", 1), s["log"])      # the first film is back
+        s = self.go()
+        self.assertEqual((s["step"], s["ai_calls"], self.calls()), ("booked", pipe.AI_CALLS - 2, []), s["log"])     # the first film goes out
+
+    def test_a_usage_limit_in_the_fix_round_near_the_cap(self):
+        self.low_then(pipe.AI_CALLS - 5)
+        self.ai({"files": self.scene()["files"], "quota": True})
+        s = self.go()
+        self.assertNotEqual(s["step"], "skipped", s["log"])
+        self.assertNotIn("waits at scene", self.notices())
+        self.ai()
+        s = self.go()
+        self.assertEqual(s["step"], "booked", s["log"])
+
+    def test_a_scene_leaves_minutes_for_its_judges(self):
+        s = self.low_then(minutes=pipe.AI_MINUTES - 170)
+        self.assertEqual(s["step"], "voiced", s["log"])
+        self.assertEqual(pipe.budget_left(s, "scene")[1], pipe.AI_MINUTES - s["ai_minutes"] - pipe.LEAST_MINUTES)
+        got = pipe.charge(self.st, s, "scene")
+        self.assertGreaterEqual(pipe.AI_MINUTES - s["ai_minutes"], pipe.LEAST_MINUTES)
+        self.assertLessEqual(got["minutes"], 170 - pipe.LEAST_MINUTES)
+        self.tearDown(); self.setUp()
+        s = self.low_then(minutes=pipe.AI_MINUTES - 50)              # room to judge, none for a scene and its judges
+        self.assertEqual((s["step"], s["fix_rounds"]), ("booked", 0), s["log"])
+
+    def test_a_usage_limit_with_only_two_calls_left_says_so_at_once(self):
+        self.ai(*self.good()[:3])
+        self.go(stop_after="finish")
+        self.set_calls(pipe.AI_CALLS - 2)
+        self.ai({"quota": True})
+        s = self.go()
+        self.assertEqual((s["step"], s["ai_calls"], FakePlatforms.world["yt"]), ("skipped", pipe.AI_CALLS - 1, []), s["log"])
+        self.assertNotIn("waits at judge", self.notices())
+
+    def test_a_job_cannot_report_more_than_it_was_given(self):
+        s = {"ai_calls": 14, "ai_minutes": 100, "charged": 2, "charged_minutes": 30}
+        pipe.settle(s, {"calls": 3, "minutes": 1}, "judge")
+        self.assertEqual((s["ai_calls"], s["ai_minutes"]), (14, 100))
+
     def test_voice_without_a_good_take_fails_clearly(self):
         self.ai(*self.good()[:2])
         self.heard = {"l03.cand0.wav": "something else", "l03.cand1.wav": "other words"}

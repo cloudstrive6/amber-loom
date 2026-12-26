@@ -44,6 +44,8 @@ FIX_ROUNDS = 1          # trips back to the scene builder per Short
 WRITE_ROUNDS = 3        # writer answers per write job, at most
 CHECK_ROUNDS = 2        # fact-check answers per write job, at most
 STAGE_CALLS = {"write": WRITE_ROUNDS + CHECK_ROUNDS + 1, "scene": 1, "judge": 3}      # the extra one: Claude's refusal before a hand-over
+LEAST_CALLS = {**STAGE_CALLS, "judge": 2}       # judging needs its two answers; the spare one for a hand-over may be missing near the cap
+LEAST_MINUTES = 30      # no AI stage starts with less
 STAGE_MINUTES = {"write": 170, "scene": 280, "judge": 110}
 VIEWERS = 12
 FPS = 60
@@ -204,13 +206,31 @@ def lib_sums(folder):
                    if p.is_file() and "__pycache__" not in p.parts)
 
 
+def budget_left(s, stage):
+    """The AI calls and minutes this stage may use. A scene leaves what judging it takes, at every try: a film that nobody
+    could judge is not worth building."""
+    calls, minutes = AI_CALLS - s["ai_calls"], AI_MINUTES - s.get("ai_minutes", 0)
+    return (calls - LEAST_CALLS["judge"], minutes - LEAST_MINUTES) if stage == "scene" else (calls, minutes)
+
+
+def affords(s, stage):
+    calls, minutes = budget_left(s, stage)
+    return calls >= LEAST_CALLS[stage] and minutes >= LEAST_MINUTES
+
+
+def can_mend(s, stage="scene"):
+    """Is there a fix round left, and enough AI calls and minutes to do it and to judge what comes out of it?"""
+    return s["fix_rounds"] < FIX_ROUNDS and affords(s, stage)
+
+
 def charge(st, s, stage):
     """Take the stage's AI calls and minutes out of the Short's budget before the job starts; settle() gives back what it did
     not use. Returns what the job may use."""
-    need, left = STAGE_CALLS[stage], AI_MINUTES - s.get("ai_minutes", 0)
-    if s["ai_calls"] + need > AI_CALLS:
+    calls, left = budget_left(s, stage)
+    need = min(STAGE_CALLS[stage], calls)
+    if need < LEAST_CALLS[stage]:
         raise Stop(f"the cap of {AI_CALLS} AI calls would be passed")
-    if left < 30:
+    if left < LEAST_MINUTES:
         raise Stop(f"the cap of {AI_MINUTES} minutes of model time is reached")
     minutes = min(STAGE_MINUTES[stage], left)
     s["ai_calls"] += need
@@ -222,7 +242,7 @@ def charge(st, s, stage):
 
 def settle(s, status, stage):
     used = status.get("calls") if isinstance(status, dict) else None
-    if isinstance(used, int) and not isinstance(used, bool) and 0 <= used <= STAGE_CALLS[stage] and s.get("charged"):
+    if isinstance(used, int) and not isinstance(used, bool) and 0 <= used <= s.get("charged", 0) and s.get("charged"):
         s["ai_calls"] -= s["charged"] - used
         took_ = status.get("minutes")
         if isinstance(took_, int) and not isinstance(took_, bool) and 0 <= took_ <= s.get("charged_minutes", 0):
@@ -999,6 +1019,8 @@ def back_to_scene(st, s, notes):
     """The one fix round. After it, the Short is skipped."""
     if s["fix_rounds"] >= FIX_ROUNDS:
         raise Stop("still not good enough after its fix round: " + "; ".join(notes)[:900])
+    if not can_mend(s):
+        raise Stop("it needs a fix round, but its cap of AI calls or minutes leaves no room to do it and judge it again: " + "; ".join(notes)[:800])
     s["fix_rounds"] += 1
     st.put(wk(s, "wip.tar"), box.pack(_scene_files(st, s)))
     S.put_json(st, wk(s, "notes.json"), notes)
@@ -1027,7 +1049,8 @@ def cmd_judge(a, work, res):
     areas = [x["area"] for x in ctx["areas"]]
     panel, _ = agent.run("panel", prompt(work, "panel", viewers=str(VIEWERS)) + "\n\nAreas and what 1, 3 and 5 mean:\n" +
                          json.dumps(ctx["areas"], ensure_ascii=False) + "\n\nPicture sheets, in order:\n" + key_(index["whole"]) +
-                         "\n\nWhat a viewer hears and reads:\n" + seen, C.panel_schema(areas, VIEWERS), images=whole, turns=4, timeout=1800)
+                         "\n\nWhat a viewer hears and reads:\n" + seen, C.panel_schema(areas, VIEWERS), images=whole, turns=4, timeout=1800,
+                         handover=agent.CALLS["max_calls"] >= STAGE_CALLS["judge"])      # near the cap a hand-over would leave none for the craft review
     wj(res / "panel.json", panel)
     issues = [{"id": f"T{i + 1}", "issue": x} for i, x in enumerate(panel["trust_issues"])]
     every = index["whole"] + index["fast"] + index["pops"]
@@ -1100,6 +1123,8 @@ def cmd_decide(a, st, s, tmp):
     if any(x["where"] == "copy" for x in block):
         if s["fix_rounds"] >= FIX_ROUNDS:
             raise Stop("the title or caption is still wrong after the fix round: " + "; ".join(x["problem"] for x in block)[:900])
+        if not can_mend(s, "judge"):
+            raise Stop("the title or caption is wrong, but its cap of AI calls or minutes leaves no room to judge it again: " + "; ".join(x["problem"] for x in block)[:800])
         past = rj(k / "history.json")
         try:
             script = C.mend_copy(rj_store(st, s, "script.json"), craft["new_copy"], cfg_of(k),
@@ -1122,7 +1147,7 @@ def cmd_decide(a, st, s, tmp):
         faults = [f"[{x['kind']}, {x['where']}, frames {x['frames']}] {x['problem']} Change: {x['change']}" for x in block if x["where"] != "copy"] + \
                  [x for x in faults if not x.startswith("[")] + ["The title and the caption were wrong too; they are already corrected."]
     low = [f"Craft score {score}, {CRAFT_PASS} needed. {n}: {craft['evidence'][n]}" for n in C.CRAFT_AREAS if craft["scores"][n] < CRAFT_PASS]
-    if faults or (score < CRAFT_PASS and s["fix_rounds"] < FIX_ROUNDS):
+    if faults or (score < CRAFT_PASS and can_mend(s)):
         if not faults:                          # nothing is wrong with it: if the fix round comes to nothing, this one goes out
             keep_fallback(st, s, tmp)
         back_to_scene(st, s, faults + ([f"said by the panel: {x}" for x in panel["trust_issues"]] if faults else []) + low +
@@ -1287,6 +1312,8 @@ def cmd_fail(a):
         n = s.setdefault("pauses", {}).get(stage, 0)
         if n >= PAUSES:
             result, why = "blocked", f"the usage limit was met {n + 1} times at this step; that is the cap. {why}"
+        elif not affords(s, stage):             # waiting would not help: say so now
+            result, why = "blocked", f"the usage limit was met and the cap of AI calls or minutes leaves no room for another try. {why}"
         else:
             s["pauses"][stage] = n + 1
     if result == "paused":
