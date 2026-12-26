@@ -1,11 +1,38 @@
 #!/bin/bash
 # The film's own rules, the independent checker on the built file, then the rules for accepting the files.
+# All of it with only the files that travel to the render machines: a scene that leans on anything else would fail on every one of
+# them. The builder's other files wait next door and come back afterwards; `scene-check final` (the pipeline's own look) drops them.
+work=$(dirname "$PP_FILM") aside=$(dirname "$PP_FILM")/aside
+back() {      # what the check has made anew stays, the rest returns
+  [ -d "$aside" ] || return 0
+  [ -d "$aside/examples" ] && [ ! -e "$work/kit/examples" ] && mv "$aside/examples" "$work/kit/examples"
+  find "$aside/film" -mindepth 1 -maxdepth 1 -exec mv -n -t "$PP_FILM" {} + 2> /dev/null
+  rm -rf "$aside"
+}
+back                                    # a check that was cut off had no time for it
+mkdir -p "$aside/film" || exit 2
+[ "$1" = final ] || trap back EXIT
+[ ! -d "$work/kit/examples" ] || mv "$work/kit/examples" "$aside/examples" || exit 2
+find "$PP_FILM" -mindepth 1 -maxdepth 1 ! -name script.json ! -name lines.json ! -name timeline.json ! -name voice.wav ! -name voices \
+  ! -name scene.py ! -name sound.py ! -name overlays.json -exec mv -t "$aside/film" {} + || exit 2
+if [ "$1" = final ]; then rm -rf "$aside"; find "$work/tmp" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2> /dev/null; fi
+# the render machines get a fresh kit
+if [ -f "$work/kit.sum" ] && ! (cd "$PP_LIB" && sha256sum --quiet -c "$work/kit.sum" &&
+     [ "$(find . -name __pycache__ -prune -o -type f -print | wc -l)" -eq "$(wc -l < "$work/kit.sum")" ]); then
+  echo "kit/lib is not as it was given: undo every change there and put helper code inside scene.py."; exit 1
+fi
+# and the timing is laid out anew from lines.json before they build
+said=$("$PP_PY" "$PP_LIB/timeline.py" "$PP_FILM" 2>&1) || { tail -12 <<< "$said"; echo "ACCEPT FAIL timeline"; exit 1; }
 bad=0
-scene-build || exit 1
+if ! scene-build; then
+  echo "This check has only scene.py, sound.py, overlays.json, lines.json and the files you were given: put helper code inside scene.py."
+  exit 1
+fi
 cd "$PP_FILM" || exit 2
 xvfb-run -a "$PP_BLENDER" -b --disable-autoexec film.blend --python-exit-code 9 -P "$PP_BIN/film.py" -- "$PP_FILM" check > check.log 2>&1 || bad=1
 grep -E "^RULE|^SCENE RULES|^FILM ERROR|Error|Traceback" check.log
 "$PP_PY" "$PP_LIB/timeline.py" "$PP_FILM" > accept.log 2>&1 && "$PP_PY" "$PP_LIB/template_check.py" "$PP_FILM" >> accept.log 2>&1 ||
   { bad=1; grep -E "FAIL|rror" accept.log | tail -12; echo "ACCEPT FAIL timeline or template check"; }
 "$PP_PY" -I "$PP_BIN/checks.py" accept "$PP_FILM" "$PP_FILM/../given.json" || bad=1
+[ "$1" = final ] && rm -f film.json check.log accept.log        # there, sound.py runs before any of these exist
 exit $bad

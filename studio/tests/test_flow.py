@@ -1091,7 +1091,8 @@ class Flow(unittest.TestCase):
         old = C.lines_json(K.script(), K.CFG)
         new = json.loads(K.scene_files(old)["lines.json"])
         new["template"].update(question_opening_ok="because", reveal_from=2)
-        new["question_opening_ok"] = new["reveal_from"] = 2
+        with self.assertRaisesRegex(C.Bad, "question_opening_ok, reveal_from"):
+            C.timing(old, {**new, "question_opening_ok": 2, "reveal_from": 2})
         out = json.dumps(C.timing(old, new))
         self.assertNotIn("question_opening_ok", out)
         self.assertNotIn("reveal_from", out)

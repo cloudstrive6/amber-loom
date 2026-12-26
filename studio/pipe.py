@@ -55,7 +55,10 @@ NEW_COPY = ("`new_copy`: when a must-fix has `where` copy, give the whole correc
             "Leave a text that is right as an empty string, and leave both empty when no must-fix has `where` copy. They stand now as: ")
 WHO_IS_THERE = ("\n\n## Who is in the picture proves the rule\nPut in each shot only the characters its plan names. When the film says a place is "
                 "empty, far away or unloaded, nobody stands there, not even the one who explains it, and no clock or count on screen may "
-                "do the opposite of what is being said.\n")
+                "do the opposite of what is being said.\n\n## Four files leave this folder\nOnly scene.py, sound.py, overlays.json and "
+                "lines.json go to the machines that render. Any other file you make is gone there, so keep every helper inside scene.py or "
+                "sound.py, and let sound.py read only what was given to you or what scene.py writes while it builds. kit/lib is fresh there too. `scene-check` "
+                "sets your other files aside while it runs, so let it finish before you do anything else.\n")
 WHO_DOES_IT = ("\n\n## Before you answer\nRead the title and the caption against `shots`: each action in them must be done by the character "
                "who does it on screen. A film whose title credits the wrong character is refused.")
 NEXT = {"reserved": "write", "written": "voice", "voiced": "scene", "scened": "render", "framed": "finish",
@@ -192,6 +195,15 @@ def put_tree(src, dst, names=None):
 
 
 # ------------------------------------------------------------------ hand-outs: what each AI or render job gets
+def lib_sums(folder):
+    """sha256sum's own format for every file of the kit's library. Blender leaves __pycache__ behind; that is not counted."""
+    links = [p.name for p in Path(folder).rglob("*") if p.is_symlink() or not (p.is_file() or p.is_dir())]
+    if links:          # never followed: the builder could point one anywhere
+        raise agent.Failed(f"kit/lib holds something that is not a plain file: {links[0]}")
+    return "".join(f"{S.sha256(p)}  {p.relative_to(folder).as_posix()}\n" for p in sorted(Path(folder).rglob("*"))
+                   if p.is_file() and "__pycache__" not in p.parts)
+
+
 def charge(st, s, stage):
     """Take the stage's AI calls and minutes out of the Short's budget before the job starts; settle() gives back what it did
     not use. Returns what the job may use."""
@@ -265,6 +277,7 @@ def give(st, s, stage, out, tmp):
         wj(b / "budget.json", charge(st, s, stage))
         put_tree(k, b / "kit", ["lib", "examples", "brief.md", "bible.md"])
         put_tree(k / "prompts", b, ["scene.md"])
+        (b / "kit.sum").write_text(lib_sums(b / "kit/lib"), encoding="utf-8", newline="\n")        # scene-check compares, and cmd_scene again
         film(st, s, b / "film")
         st.download(wk(s, "lines.json"), b / "given.json")      # what scene-check compares with; ours decides again later
         wip = st.get(wk(s, "wip.tar"))
@@ -687,12 +700,15 @@ def cmd_pick(a, st, s, tmp):
 @ai_job("scene")
 def cmd_scene(a, work, res):
     box = ["bash", str(HERE / "sandbox.sh")]
+    lib = lib_sums(work / "kit/lib")
     prefix = json.loads(os.environ.get("PP_SANDBOX_AI", "[]")) or [*box, "ai", str(work)]
     agent.build((work / "scene.md").read_text(encoding="utf-8") + WHO_IS_THERE, HERE, prefix=prefix, turns=600,
                 timeout=int(os.environ.get("PP_SCENE_SECONDS", 4.5 * 3600)),
                 sock=json.loads(os.environ.get("PP_SOCK", '"/box/proxy/sock"')), halt=() if os.environ.get("PP_SANDBOX_AI") else [*box, "stop"])
+    if lib_sums(work / "kit/lib") != lib or (work / "kit.sum").read_text(encoding="utf-8") != lib:
+        raise agent.Failed("kit/lib was changed. The machines that render get a fresh one: undo it and put helper code inside scene.py.")
     # the machine checks again, without the login: the builder's own word is not enough
-    for what, cmd in (("scene-check", ["scene-check"]), ("sound.py", ["py-kit", "film/sound.py"])):
+    for what, cmd in (("scene-check", ["scene-check", "final"]), ("sound.py", ["py-kit", "film/sound.py"])):
         plain = json.loads(os.environ.get("PP_SANDBOX_RUN", "[]")) or [*box, "run", str(work)]
         clean = {k: v for k, v in os.environ.items() if k in agent.KEEP_ENV and k != "CLAUDE_CODE_OAUTH_TOKEN"}
         clean["PP_BOX_SECONDS"] = "2340"           # the sandbox stops itself; the timeout below is the second lock

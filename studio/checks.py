@@ -284,6 +284,11 @@ def timing(old, new):
         if not _num(new.get(k), lo, hi):
             raise Bad(f"lines.json: {k} must be {lo} to {hi}")
         out[k] = new[k]
+    # what we would drop anyway must not have shaped the film the builder checked: the render machines never see it
+    other = sorted({k for k in set(new) | set(old) if k not in ("lines", "gap", "tempo", "end_hold", "events", "template") and new.get(k) != old.get(k)} |
+                   {k for o, n in zip(out["lines"], new["lines"]) for k in set(o) | set(n) if n.get(k) != o.get(k)})
+    if other:
+        raise Bad(f"lines.json: only start, gap, tempo, end_hold, events and template may change; put back or remove: {', '.join(other)[:200]}")
     ev = new.get("events")
     if not isinstance(ev, dict) or len(ev) > 150 or any(not EVENT.fullmatch(k) or not _time(v, ids) for k, v in ev.items()):
         raise Bad("lines.json: bad events")
