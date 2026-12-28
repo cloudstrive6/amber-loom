@@ -78,6 +78,10 @@ def numbers(text):
     return out
 
 
+# (asked for, let through): a model miscounts by a few words, and a true script must not be dropped for that
+QUOTE_WORDS, PAGE_WORDS = (14, 18), (25, 30)
+
+
 def claims(p):
     """[(id, text)]: everything in a script that needs a source of its own. The ids are given here, never by a writer or checker."""
     out = [(f"F{i + 1}", x["claim"]) for i, x in enumerate(p["facts"])]
@@ -104,8 +108,8 @@ def fact_errors(p, fact, cfg):
             e.append(f"claim not supported: {c}")
         elif not primary(x["url"], cfg):
             e.append(f"no primary page for: {c}")
-        elif not 1 <= (n := len(words(x["quote"]))) <= 25:
-            e.append(f"the page's words for it are {n}, and 1 to 25 are allowed, so split this claim or make it simpler: {c}")
+        elif not 1 <= (n := len(words(x["quote"]))) <= PAGE_WORDS[1]:
+            e.append(f"the page's words for it are {n}, and 1 to {PAGE_WORDS[0]} are allowed, so split this claim or make it simpler: {c}")
         else:
             lost = numbers(c) - numbers(x["quote"] + " . " + x["working"])
             if lost:
@@ -195,8 +199,8 @@ def script_errors(p, cfg, past):
         e.append("the reveal's winner must be one side with the largest count")
     e += [f"fact {i + 1}: the page must be on {', '.join(cfg['primary_sites'])} (https)"
           for i, f in enumerate(p["facts"]) if not primary(f["url"], cfg)]
-    if any(len(words(f["quote"])) > 14 for f in p["facts"]):
-        e.append("keep each quote to 14 words")
+    e += [f"fact {i + 1}: its quote has {k} words; keep each quote to {QUOTE_WORDS[0]}"
+          for i, f in enumerate(p["facts"]) if (k := len(words(f["quote"]))) > QUOTE_WORDS[1]]
     mine = _title_words(p["title"])
     for t in past:
         old = _title_words(t)

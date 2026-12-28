@@ -1175,9 +1175,16 @@ class Flow(unittest.TestCase):
         for bad in ([{**ok[0], "id": "the moon is far away"}], ok[1:], ok + ok[:1], swap(0, id="F2"), swap(1, working=""), swap(1, quote=""),
                     swap(1, working="nine a second"), swap(3, holds=False), swap(8, url="https://blog.example/x")):
             self.assertTrue(C.fact_errors(p, {**K.FACT, "checked": bad}, K.CFG), bad)
-        long = C.fact_errors(p, {**K.FACT, "checked": swap(0, quote="word " * 26)}, K.CFG)
+        long = C.fact_errors(p, {**K.FACT, "checked": swap(0, quote=ok[0]["quote"] + " word" * 31)}, K.CFG)
         self.assertEqual(len(long), 1)
-        self.assertIn("are 26, and 1 to 25 are allowed, so split this claim", long[0])
+        self.assertRegex(long[0], "are 3[0-9]+, and 1 to 25 are allowed, so split this claim")
+        fill = lambda q, n: q + " word" * (n - len(C.words(q)))
+        for n, bad in ((25, 0), (26, 0), (30, 0), (31, 1)):
+            self.assertEqual(len(C.fact_errors(p, {**K.FACT, "checked": swap(0, quote=fill(ok[0]["quote"], n))}, K.CFG)), bad, n)
+        for n, bad in ((14, []), (18, []), (19, ["fact 1: its quote has 19 words; keep each quote to 14"])):
+            q = K.script()
+            q["facts"][0]["quote"] = fill(q["facts"][0]["quote"], n)
+            self.assertEqual(C.script_errors(q, K.CFG, []), bad, n)
         self.ai(*[{"say": x} for _ in range(3) for x in (p, {**K.FACT, "checked": ok[:1]})][:5])
         self.assertEqual((self.go()["step"], self.state()["attempts"]), ("reserved", {"write": 1}))
 
