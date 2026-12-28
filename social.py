@@ -15,6 +15,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -122,7 +125,7 @@ def instagram_reel(video: Path, caption: str, st: dict) -> dict:
         req(c.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{GV}/{cid}", data=data, method="POST",
             headers={"Authorization": f"OAuth {tok}", "offset": "0", "file_size": str(len(data))}, timeout=1800)
         st["ig_cid"] = cid
-        save()
+        must_save()
     until = time.time() + 15 * 60
     while True:
         j = status(cid)
@@ -134,7 +137,7 @@ def instagram_reel(video: Path, caption: str, st: dict) -> dict:
             st.pop("ig_cid", None)
             raise RuntimeError(f"Instagram container {cid} {j.get('status_code')}: {j.get('status')}")
         if time.time() > until:
-            raise RuntimeError(f"Instagram container {cid} still {j.get('status_code')}; the next run checks again")
+            raise RuntimeError(f"Instagram container {cid} still {j.get('status_code')}")
         time.sleep(10)
     try:
         pid = req(G(f"{ig}/media_publish"), {"creation_id": cid, "access_token": tok})["id"]
@@ -171,21 +174,51 @@ def tiktok_account() -> dict:
     return a
 
 
+class Lost(RuntimeError):
+    """A post was asked for, the answer never came and it cannot be found: only a person can say whether it is up."""
+
+
 def tiktok_post(video: Path, caption: str, st: dict) -> dict:
+    """Our own reference is saved before the post is asked for and travels with it. After a lost answer the next run
+    looks the post up by that reference; it never asks for a second one."""
     acct = tiktok_account()
+    if st.get("tt_sent") and not st.get("tt_post"):
+        found = [x for x in pfm("GET", f"/social-posts?external_id={st['tt_sent']}").get("data") or []
+                 if x.get("external_id") == st["tt_sent"]]
+        if not found:
+            raise Lost("the answer to an earlier TikTok post was lost and Post for Me does not list it. Look at the TikTok account: "
+                       "if the Short is not up, delete tt_sent, tiktok_tries and tiktok_next for it in the post state")
+        st["tt_post"] = found[0]["id"]
+        save()
     if not st.get("tt_post"):
         u = pfm("POST", "/media/create-upload-url", {})
         r = urllib.request.Request(u["upload_url"], data=video.read_bytes(), method="PUT",
                                    headers={"Content-Type": "video/mp4"})
         with urllib.request.urlopen(r, timeout=1800):
             pass
-        p = pfm("POST", "/social-posts", {
-            "caption": caption[:2200], "social_accounts": [acct["id"]],
-            "media": [{"url": u["media_url"], "thumbnail_timestamp_ms": 1000}],
-            "platform_configurations": {"tiktok": {
-                "privacy_status": os.environ.get("TIKTOK_PRIVACY", "public"),
-                "allow_comment": True, "allow_duet": True, "allow_stitch": True,
-                "is_ai_generated": True}}})        # the voices are AI: label it
+        st["tt_sent"] = uuid.uuid4().hex
+        st.pop("tt_told", None)                    # a new request: if this one is lost too, a person hears of it again
+        try:
+            must_save()
+        except Exception:
+            st.pop("tt_sent")                      # nothing was asked for yet
+            raise
+        try:
+            p = pfm("POST", "/social-posts", {
+                "caption": caption[:2200], "social_accounts": [acct["id"]], "external_id": st["tt_sent"],
+                "media": [{"url": u["media_url"], "thumbnail_timestamp_ms": 1000}],
+                "platform_configurations": {"tiktok": {
+                    "privacy_status": os.environ.get("TIKTOK_PRIVACY", "public"),
+                    "allow_comment": True, "allow_duet": True, "allow_stitch": True,
+                    "is_ai_generated": True}}})        # the voices are AI: label it
+        except RuntimeError as e:
+            if re.match(r"HTTP 4(?!08)\d\d ", str(e)):   # a clear no (408 is a timeout, not a no): nothing was made
+                st.pop("tt_sent")
+            raise
+        except urllib.error.URLError as e:         # never reached them: nothing was made
+            if isinstance(e.reason, (ConnectionRefusedError, socket.gaierror)):
+                st.pop("tt_sent")
+            raise
         st["tt_post"] = p["id"]
         save()
     for _ in range(40):                            # TikTok processing usually takes 1 to 3 minutes
@@ -193,11 +226,12 @@ def tiktok_post(video: Path, caption: str, st: dict) -> dict:
         if res:
             if not res.get("success"):
                 st.pop("tt_post", None)            # a failed post is retried from the upload next run
+                st.pop("tt_sent", None)
                 raise RuntimeError(f"TikTok via Post for Me failed: {json.dumps(res.get('error'))[:400]}")
             pd = res.get("platform_data") or {}
             return {"id": pd.get("id") or st["tt_post"], "url": pd.get("url")}
         time.sleep(15)
-    raise RuntimeError("TikTok result not back after 10 min; the next run checks again")
+    raise RuntimeError("TikTok result not back after 10 min")
 
 
 # ------------------------------------------------------------------ main loop
@@ -205,28 +239,36 @@ def tiktok_post(video: Path, caption: str, st: dict) -> dict:
 S: dict = {}
 
 
-def save(why: str = "social: post state") -> None:
+def save(why: str = "social: post state") -> bool:
     """Write state.json and, on GitHub Actions, commit and push it at once, so a later or cancelled run never
-    repeats a post that already went out."""
+    repeats a post that already went out. False: the push failed, so the next run would not know."""
     global _LAST
     plain = json.dumps(S, indent=1, ensure_ascii=False) + "\n"
     if plain == _LAST:
-        return
+        return True
     STATE.write_bytes(_crypt(plain.encode("utf-8"), False) + b"\n")
     _LAST = plain
     if os.environ.get("GITHUB_ACTIONS") != "true" or DRY:
-        return
+        return True
     git = lambda *a: subprocess.run(["git", *a], cwd=HERE, capture_output=True, text=True)
-    git("add", "state.enc")
-    if git("diff", "--cached", "--quiet").returncode == 0:
-        return
+    # the text changed and every write is salted, so "nothing to commit" means the file was not picked up
+    if git("add", "state.enc").returncode or git("diff", "--cached", "--quiet").returncode == 0:
+        print("WARNING: the state could not be staged", flush=True)
+        return False
     git("-c", "user.name=poster-bot", "-c", f"user.email={os.environ.get('GITHUB_REPOSITORY_OWNER_ID', '0')}"
         f"+{os.environ.get('GITHUB_REPOSITORY_OWNER', 'bot')}@users.noreply.github.com", "commit", "-q", "-m", why)
     for _ in range(3):   # only this workflow writes state.json and runs never overlap (concurrency group)
         if git("pull", "--rebase", "-q").returncode == 0 and git("push", "-q").returncode == 0:
-            return
+            return True
         time.sleep(5)
     print("WARNING: state push failed; the end-of-job step retries", flush=True)
+    return False
+
+
+def must_save() -> None:
+    """Before a step that cannot be taken back: no record on GitHub, no post."""
+    if not save():
+        raise RuntimeError("the post state could not be saved to GitHub, so nothing was posted; the next run tries again")
 
 
 def due_posts() -> list[dict]:
@@ -245,11 +287,17 @@ def due_posts() -> list[dict]:
     return sorted(out, key=lambda p: p["at"])
 
 
+def cap(st: dict, k: str) -> int:
+    """A TikTok post that was asked for gets two more tries: they only look it up and never ask for another."""
+    return MAX_TRIES + (2 if k == "tiktok" and st.get("tt_sent") else 0)
+
+
 def backoff_ok(st: dict, k: str, now: dt.datetime) -> bool:
     """Retries spread out in time (30 min, 1 h, 2 h ... up to 12 h) so a Meta or TikTok outage of a day or two does
-    not drop a short. After MAX_TRIES it waits for a person: delete the <platform>_tries key in state.json."""
+    not drop a short. After MAX_TRIES it waits for a person: delete the <platform>_tries key in state.json
+    (for a lost TikTok post also tt_sent, once the account shows that it is not up)."""
     n = st.get(k + "_tries", 0)
-    if n >= MAX_TRIES:
+    if n >= cap(st, k):
         return False
     nxt = st.get(k + "_next")
     return not nxt or dt.datetime.fromisoformat(nxt) <= now
@@ -304,6 +352,8 @@ def run() -> int:
                         st[k]["at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
                         for x in ("_tries", "_next", "_error"):
                             st.pop(k + x, None)
+                        if k == "tiktok":
+                            st.pop("tt_told", None)
                         telegram(f"{LABEL}: {p['title']} is on {k.title()} {st[k].get('url') or ''}")
                     except Exception as e:
                         failed += 1
@@ -311,8 +361,14 @@ def run() -> int:
                         st[k + "_next"] = (now + dt.timedelta(minutes=min(720, 30 * 2 ** (n - 1)))).isoformat(timespec="seconds")
                         st[k + "_error"] = str(e)[:500]
                         print(f"{ref(p['id'])}: {k} failed (try {n})", flush=True)
-                        more = f"next try {st[k + '_next']} UTC" if n < MAX_TRIES else "no more automatic tries"
-                        telegram(f"{LABEL}: {k} post of {p['id']} FAILED (try {n}, {more}).\n{e}"[:900])
+                        lost = isinstance(e, Lost)
+                        more = "it waits for you" if lost else f"next try {st[k + '_next']} UTC" if n < cap(st, k) else "no more automatic tries"
+                        if not lost and n >= cap(st, k) and k == "tiktok" and (st.get("tt_sent") or st.get("tt_post")):
+                            more += "; it may already be up, so look at the account before posting it by hand"
+                        if not (lost and st.get("tt_told")):    # a person is asked once, not at every look
+                            told = telegram(f"{LABEL}: {k} post of {p['id']} FAILED (try {n}, {more}).\n{e}"[:900])
+                            if lost and told:
+                                st["tt_told"] = True
                     save()
         except Exception as e:      # one broken release must never block the others
             failed += 1
