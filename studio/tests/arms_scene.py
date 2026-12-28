@@ -118,4 +118,45 @@ out = {
     "prop itself is away for a frame": film(turned, props=[("dirt", [(1, 0, 1), (9, 0, 0), (10, 0, 1)])]),
     "prop blinks beside another one": film(turned, props=[("dirt", [(1, 0.2, 1)]), ("dirt", [(1, 0, 1), (9, 0, 0.4), (10, 0, 0)]), ("dirt", [(1, 0, 0), (10, 0, 1)])]),
 }
+
+
+def faces(gap, mat="gold", wall=False, late=False, wide=1.0, names=("body", "cap"), squash=False, patch=A.PATCH, long=1.0, seconds=A.FACES_FOR):
+    """A cap over a block, its top gap above the block's own top: does the surface warning name both?"""
+    film(turned)
+    A.PATCH, A.FACES_FOR = patch, seconds
+    for n, z, h, w, m in ((names[0], 2.5, 1, wide, "dirt"), (names[1], 2.8 + gap, 0.4, 1.1 * wide, mat)):
+        box(n, (0.5, 0, z), (w, w * long, h), None)
+        o = bpy.data.objects[n]
+        o.data.materials.append(bpy.data.materials.get(m) or bpy.data.materials.new(m))
+        if late:                    # hidden while the check starts, as scene code does with a key on the first frame
+            for f, hide in ((0, True), (5, False)):
+                o.hide_render = hide
+                o.keyframe_insert("hide_render", frame=f)
+    if squash:                      # a turned child of a parent with no thickness: its matrix has no inverse
+        flat = empty("flat", (0, 0, 0))
+        flat.scale = (1, 1, 0)
+        box("child", (0.5, 0, 1), (1, 1, 1), flat)
+        bpy.data.objects["child"].rotation_euler = (math.pi / 4, 0, 0)
+    if wall:
+        box("wall", (0.5, -3, 4), (4, 0.1, 5), None)
+    cam = bpy.data.objects["cam"]
+    cam.location, cam.rotation_euler = (0.5, -5, 6), (math.radians(58), 0, 0)
+    sc.frame_set(0)
+    name, ok, text = A.look(END, [(1, cam)], 60).rules()[-1]
+    assert ok and "warning only" in name
+    if seconds < 0:
+        return "stopped at frame" in text
+    assert "not checked" not in text and "stopped" not in text, text
+    return names[0] in text and names[1] in text
+
+
+out["faces"] = {"level": faces(0), "level, shown later": faces(0, late=True), "apart": faces(0.02), "same material": faces(0, mat="dirt"),
+                "behind a wall": faces(0, wall=True), "too small to see": faces(0, wide=0.05),
+                "small, with a finer limit": faces(0, wide=0.05, patch=1), "beside a squashed one": faces(0, squash=True),
+                "reaching behind the camera": faces(0, long=30), "parts of one character": faces(0, names=("ada_coat", "ada_hem")),
+                "out of time": faces(0, seconds=-1)}
+broken = A.Faces.__new__(A.Faces)       # anything unexpected switches the check off and never stops the film
+broken.step, broken.hits, broken.spent, broken.note, broken.obs = 1, {}, 0.0, "", [None]
+broken.frame(1, None)
+out["faces"]["an error"] = broken.rule()[1] and "not checked from frame 1" in broken.rule()[2]
 print("ARMS " + json.dumps(out))

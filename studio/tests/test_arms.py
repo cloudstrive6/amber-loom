@@ -29,6 +29,8 @@ class Arms(unittest.TestCase):
                      "prop itself is away for a frame", "prop blinks beside another one"):
             self.assertEqual([k for k, ok in got[name].items() if not ok], [PROPS], (name, got[name]))
         self.assertFalse(got["own torso between two good keys"]["mid"])
+        self.assertEqual({k for k, named in got["faces"].items() if named}, {"level", "level, shown later", "small, with a finer limit", "beside a squashed one",
+                         "reaching behind the camera", "out of time", "an error"}, got["faces"])
 
     def test_film_uses_them_and_the_sandbox_has_them(self):
         film = (STUDIO / "film.py").read_text(encoding="utf-8")

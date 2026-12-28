@@ -9,6 +9,7 @@ is 8 wide. The first 5 pixels below the shoulder do not count against the arm's 
 """
 import math
 import re
+import time
 
 import bpy
 import numpy as np
@@ -23,6 +24,10 @@ SMALL = 0.6             # of its full size: a prop that drops below this for a m
 SAME = 1.0              # of its own size: a copy that starts closer than this is a step (a signal, a lamp in a row), not a jump
 REACH = 2.5             # of its own size: how far away a copy is still taken for the same thing
 BLINK = 3               # frames: a gap this short is a flash, a longer one is on purpose
+FLAT = 0.001            # blocks: surfaces closer than this share one plane
+PATCH = 24              # pixels: a shared patch smaller than this both ways is not named
+FACES_FOR = 90          # seconds the surface check may take in one film, then it stops and says so
+FACES = 5000            # a mesh with more faces than this is left out of the surface check
 PARK = -5               # a character below this height is put away, unless the camera is down there too
 
 
@@ -217,6 +222,164 @@ def _apart(a, b):
     return float(max(d.min(0).max(), d.min(1).max()))
 
 
+class Faces:
+    """Two surfaces of different materials in the same plane: which one is drawn changes from frame to frame, so it flickers.
+    Looked at every 0.2 s and only reported, never a reason to refuse a film: the builder reads the names before the render.
+    So an odd scene or a very big one switches it off, with a word about it, and the other rules go on."""
+
+    def __init__(self, fps, cast=()):
+        self.step, self.hits, self.spent, self.note = max(1, fps // 5), {}, 0.0, ""
+        self.began = time.monotonic()
+        try:
+            self._read(cast)
+        except Exception as e:
+            self.note = f"not checked: {type(e).__name__}"
+        self.spent = time.monotonic() - self.began
+
+    def _late(self):
+        return self.spent + time.monotonic() - self.began > FACES_FOR
+
+    def frame(self, f, cam):
+        if self.note or f % self.step or not self.obs:
+            return
+        self.began = time.monotonic()
+        try:
+            self._frame(f, cam)
+            if self._late():
+                self.note = f"stopped at frame {f} after {FACES_FOR} s, the rest was not looked at"
+        except Exception as e:
+            self.note = f"not checked from frame {f}: {type(e).__name__}"
+        self.spent += time.monotonic() - self.began
+
+    def _read(self, cast):
+        self.rigs = [re.sub(r"\.\d+$", "", n) + "_" for n in cast]          # parts of one character are judged by eye
+        self.obs, who, mats, mid, nrm, self.poly = [], [], [], [], [], []
+        for o in bpy.data.objects:
+            if o.type != "MESH" or not 0 < len(o.data.polygons) <= FACES:
+                continue
+            names, n = [s.material.name if s.material else "" for s in o.material_slots] or [""], len(self.obs)
+            self.obs.append(o)
+            for p in o.data.polygons:
+                who.append(n)
+                mats.append(names[min(p.material_index, len(names) - 1)])
+                mid.append(tuple(p.center) + (1,))
+                nrm.append(tuple(p.normal))
+                self.poly.append([tuple(o.data.vertices[i].co) + (1,) for i in p.vertices])
+        self.who, self.mid, self.nrm = np.array(who, int), np.array(mid), np.array(nrm)
+        self.label = mats
+        self.wide = np.array([max(math.dist(q[:3], c[:3]) for q in p) for p, c in zip(self.poly, mid)])      # from its middle to its farthest corner
+        self.box = np.array([[tuple(c) + (1,) for c in o.bound_box] for o in self.obs]).reshape(-1, 8, 4).transpose(0, 2, 1)
+        self.mat = np.unique(mats, return_inverse=True)[1] if mats else np.array([])
+
+    def _frame(self, f, cam):
+        m = np.array([o.matrix_world for o in self.obs])
+        size = np.abs(np.linalg.norm(m[:, :3, :3], axis=1)).min(1)
+        ok = (size > 0.02) & np.array([not o.hide_render for o in self.obs])
+        ok &= np.abs(np.linalg.det(m[:, :3, :3])) > 1e-9        # a child of a squashed parent has no inverse
+        ok &= self._near(cam, m)
+        turn = np.zeros((len(m), 3, 3))
+        turn[ok] = np.linalg.inv(m[ok, :3, :3]).transpose(0, 2, 1)
+        there = np.nonzero(ok[self.who])[0]
+        c, n = np.zeros((len(self.who), 3)), np.zeros((len(self.who), 3))
+        c[there] = np.einsum("nij,nj->ni", m[self.who[there]], self.mid[there])[:, :3]
+        n[there] = np.einsum("nij,nj->ni", turn[self.who[there]], self.nrm[there])
+        n[there] /= np.maximum(np.linalg.norm(n[there], axis=1), 1e-9)[:, None]
+        eye = np.array(cam.matrix_world.translation)
+        r = self.wide[there] * np.linalg.norm(m[:, :3, :3], axis=(1, 2))[self.who[there]]
+        away = np.maximum(np.linalg.norm(eye - c[there], axis=1) - r, 0.1)
+        big = 2 * r / away * cam.data.lens / 36 * 1920 >= PATCH          # a smaller one cannot share a patch worth naming
+        live = there[big & (((eye - c[there]) * n[there]).sum(1) > 0)]
+        far, key = (c * n).sum(1), np.round(n, 2) + 0.0
+        for shift in (0, 0.5):                      # two sets of boxes, so no pair is split by the edge of one
+            k = np.column_stack([key[live], np.floor(far[live] / (2 * FLAT) + shift)])
+            _, g = np.unique(k, axis=0, return_inverse=True)
+            g = g.reshape(-1)
+            order = np.argsort(g, kind="stable")
+            for grp in np.split(live[order], np.nonzero(np.diff(g[order]))[0] + 1):
+                if self._late():
+                    return
+                if len(grp) > 1 and np.ptp(self.mat[grp]):
+                    self._group(f, cam, eye, grp, m, n, far)
+
+    def _group(self, f, cam, eye, grp, m, n, far):
+        a = n[grp[0]]
+        u = np.cross(a, (0, 0, 1) if abs(a[2]) < 0.9 else (1, 0, 0))
+        u /= np.linalg.norm(u)
+        v = np.cross(a, u)
+        flat = [(m[self.who[i]] @ np.array(self.poly[i]).T)[:3].T @ np.column_stack([u, v]) for i in grp]
+        lo, hi = np.array([q.min(0) for q in flat]), np.array([q.max(0) for q in flat])
+        for x in range(len(grp) - 1):
+            if self._late():
+                return
+            i, rest = grp[x], slice(x + 1, None)
+            over = (np.minimum(hi[x], hi[rest]) - np.maximum(lo[x], lo[rest])).min(1) > 0.01
+            for y in np.nonzero(over & (self.mat[grp[rest]] != self.mat[i]) & (np.abs(far[grp[rest]] - far[i]) < FLAT))[0] + x + 1:
+                j = grp[y]
+                pair = tuple(sorted((self.obs[self.who[t]].name, self.label[t]) for t in (i, j)))
+                if self.hits.get(pair, (0, 0, 0))[1] == f or any(pair[0][0].startswith(x) and pair[1][0].startswith(x) for x in self.rigs):
+                    continue
+                q = _clip(flat[x], flat[y])
+                if len(q) < 3:
+                    continue
+                spot = Vector(q.mean(0) @ np.array([u, v]) + a * far[i])
+                if self._big(cam, q @ np.array([u, v]) + a * far[i]) and self._open(eye, spot, pair):
+                    old = self.hits.get(pair, (f, f, 0))
+                    self.hits[pair] = (old[0], f, old[2] + 1)
+
+    def _near(self, cam, m):
+        """Which objects may be in the picture: not all eight corners behind the camera or past the same edge."""
+        x, y, z = (np.array(cam.matrix_world.normalized().inverted()) @ m @ self.box)[:, :3].transpose(1, 0, 2)
+        lens = cam.data.lens / 36 * 1920
+        w, h = -z * 540 / lens, -z * 960 / lens
+        return ~np.any([(q > 0).all(1) for q in (z + 0.1, x - w, -x - w, y - h, -y - h)], axis=0)
+
+    def _big(self, cam, w):
+        """Is the part of the shared patch in the picture at least PATCH pixels both ways? What lies behind the camera is cut off."""
+        vm, lens = np.array(cam.matrix_world.normalized().inverted()), cam.data.lens / 36 * 1920
+        p = w @ vm[:3, :3].T + vm[:3, 3]
+        p = _cut(p, -0.1 - p[:, 2])
+        if len(p) < 3:
+            return False
+        s = p[:, :2] / -p[:, 2:] * lens
+        s = np.clip(s, (-540, -960), (540, 960))
+        return np.ptp(s, 0).min() >= PATCH
+
+    def _open(self, eye, spot, pair):
+        way = spot - Vector(eye)
+        hit, *_, got, _ = bpy.context.scene.ray_cast(bpy.context.evaluated_depsgraph_get(), Vector(eye), way.normalized(), distance=way.length + 1)
+        return hit and got.name in (pair[0][0], pair[1][0])
+
+    def rule(self):
+        bad = [(*a, *b, x, y) for (a, b), (x, y, n) in sorted(self.hits.items(), key=lambda h: (-h[1][2], h[1][0]))]   # longest in the picture first
+        note = f" ({self.note})" if self.note else ""
+        return ("surfaces that may flicker (a warning only)", True, (f"{len(bad)} pairs share one plane; set them 0.02 apart "
+                f"(object, material, object, material, first frame, last): {bad[:12]}" if bad else "none") + note)
+
+
+def _clip(a, b):
+    """The shared part of two flat convex shapes, as corners."""
+    def area(q):
+        return float((q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]).sum())
+    b = b if area(b) > 0 else b[::-1]
+    for p, q in zip(b, np.roll(b, -1, 0)):
+        if len(a) < 3:
+            return a
+        a = _cut(a, (q[0] - p[0]) * (a[:, 1] - p[1]) - (q[1] - p[1]) * (a[:, 0] - p[0]))
+    return a
+
+
+def _cut(a, d):
+    """The part of a flat shape where d, one number for each corner, is not negative."""
+    out = []
+    for i in range(len(a)):
+        j = (i + 1) % len(a)
+        if d[i] >= 0:
+            out.append(a[i])
+        if d[i] * d[j] < 0:
+            out.append(a[i] + (a[j] - a[i]) * d[i] / (d[i] - d[j]))
+    return np.array(out)
+
+
 class Watch:
     """Call frame() once for every frame, after frame_set; then rules()."""
 
@@ -224,7 +387,7 @@ class Watch:
         self.n = max(1, round(0.4 * fps))
         bpy.context.view_layer.update()             # a scene still being built holds old sizes, a saved one never does
         self.cast, self.missing = people()
-        self.props = Props(self.cast)
+        self.props, self.faces = Props(self.cast), Faces(fps, self.cast)
         self.path, self.last = {}, {}
         self.worst, self.snaps, self.hits = (0.0, "", 0), [], []
 
@@ -234,6 +397,7 @@ class Watch:
                 self._turn(a, f, cut)
         self._bodies(f, cam)
         self.props.frame(f, cut, cam)
+        self.faces.frame(f, cam)
 
     def _turn(self, a, f, cut):
         v = a.rotation_euler.to_matrix() @ Vector((0, 0, -1))
@@ -278,7 +442,7 @@ class Watch:
                 ("arms never whirl", w[0] <= ARM_TURN, f"most turning in 0.4 s is {w[0]:.0f} degrees, {w[1]} up to frame {w[2]}, limit {ARM_TURN}"),
                 ("arms never snap", not self.snaps, f"one-frame snaps over {SNAP} degrees (arm, frame, degrees): {self.snaps[:6]}"),
                 ("no arm through a body", deep <= LIMIT, f"deepest {deep} px, limit {LIMIT}; over it (arm, into, first frame, last, depth): {runs(self.hits)[:12]}"),
-                self.props.rule()]
+                self.props.rule(), self.faces.rule()]
 
 
 def runs(hits, limit=LIMIT):
