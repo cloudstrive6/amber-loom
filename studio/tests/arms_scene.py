@@ -54,7 +54,7 @@ def prop(name, keys, mat="dirt"):
             k.interpolation = "CONSTANT"
 
 
-def film(keys=(), apart=1.5, hand=True, sunk=False, away=False, props=(), wall=False, cut=0, grown=False):
+def film(keys=(), apart=1.5, hand=True, sunk=False, away=False, props=(), wall=False, cut=0, grown=False, back=0, pan=False, hide=False):
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
     person("ada", 0, hand)
@@ -64,6 +64,11 @@ def film(keys=(), apart=1.5, hand=True, sunk=False, away=False, props=(), wall=F
     c = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     sc.collection.objects.link(c)
     c.location, c.rotation_euler = (0.5, -8, 1), (math.pi / 2, 0, math.pi if away else 0)
+    c.location.y -= back
+    if pan:                         # the camera jerks sideways on the frame of the tick
+        for f, x in ((9, 0.5), (10, 0.2)):
+            c.location.x = x
+            c.keyframe_insert("location", frame=f)
     arm = bpy.data.objects["ada_armR"]
     for f, rot in keys:
         arm.rotation_euler = [math.radians(v) for v in rot]
@@ -72,6 +77,11 @@ def film(keys=(), apart=1.5, hand=True, sunk=False, away=False, props=(), wall=F
         prop(f"block{i}", ks, mat)
     if wall:
         box("wall", (0.5, -3, 3), (4, 0.1, 2), None)
+    if hide:                        # all blocks but the first stand behind a wall of their own
+        for o in list(bpy.data.objects):
+            if o.name.startswith("block") and o.name != "block0":
+                o.delta_location.y = 4
+        box("wall", (0.5, 1, 3), (9, 0.1, 9), None)
     if grown:                       # the mesh gets its real size after Blender measured it, as scene code may do
         bpy.context.view_layer.update()
         for o in bpy.data.objects:
@@ -116,6 +126,23 @@ out = {
     "prop copy starts elsewhere": swap(FLY, [(1, 0, 0), (10, 1, 1)]),
     "prop itself blinks": film(turned, props=[("dirt", [(1, 0, 1), (9, 0, 0.3), (10, 0, 1)])]),
     "prop itself is away for a frame": film(turned, props=[("dirt", [(1, 0, 1), (9, 0, 0), (10, 0, 1)])]),
+    "prop leaps": film(turned, props=[("dirt", [(1, 0, 1), (10, 0.5, 1)])]),
+    "prop leaps at a cut": film(turned, props=[("dirt", [(1, 0, 1), (10, 0.5, 1)])], cut=10),
+    "prop leaps behind a wall": film(turned, props=[("dirt", [(1, 0, 1), (10, 0.5, 1)])], wall=True),
+    "prop moves over three frames": film(turned, props=[("dirt", [(1, 0, 1), (9, 0.17, 1), (10, 0.34, 1), (11, 0.5, 1)])]),
+    "prop eases out fast": film(turned, props=[("dirt", [(1, 0, 1)] + [(9 + k, 1 - 2 ** (-10 * k / 6) if k < 6 else 1, 1) for k in range(1, 7)])]),
+    "prop is knocked away": film(turned, props=[("dirt", [(1, 0, 1)] + [(9 + k, 0.7 * (1 - 0.3 ** k) / 0.7, 1) for k in range(1, 8)])]),
+    "prop steps in a rhythm": film(turned, props=[("dirt", [(1, 0, 1), (5, 0.3, 1), (9, 0.6, 1), (13, 0.9, 1)])]),
+    "prop flickers again and again": film(turned, props=[("dirt", [(f, 0.5 * (f in (5, 9, 13, 17)), 1) for f in (1, 5, 6, 9, 10, 13, 14, 17, 18)])]),
+    "prop steps in from outside": film(turned, props=[("dirt", [(1, -3.2, 1), (5, -2.6, 1), (9, -2.0, 1), (13, -1.4, 1)])]),
+    "prop steps out and back": film(turned, props=[("dirt", [(1, 0, 1), (10, 0.5, 1), (11, 0, 1)])]),
+    "big prop steps a little of its size": film(turned, props=[("dirt", [(1, 0, 3), (10, 0.4, 3)])]),
+    "far prop leaps too small to see": film(turned, props=[("dirt", [(1, 0, 1), (10, 0.5, 1)])], back=30),
+    "small prop under a turning camera": film(turned, props=[("dirt", [(1, 0, 0.3), (10, 0.08, 0.3)])], pan=True),
+    "one leaps behind twelve hidden ones": film(turned, props=[("dirt", [(1, 0.4, 1), (10, 0.9, 1)])] + [("dirt", [(1, 0, 1.4), (10, 0.7, 1.4)])] * 13, hide=True),
+    "prop ticks a little": film(turned, props=[("dirt", [(1, 0, 1), (10, 0.05, 1)])]),
+    "prop flies fast": film(turned, props=[("dirt", [(f, -2 + 0.25 * f, 1) for f in range(1, END + 1)])]),
+    "prop grows in one frame": film(turned, props=[("dirt", [(1, 0, 0.5), (10, 0.4, 1)])]),
     "prop blinks beside another one": film(turned, props=[("dirt", [(1, 0.2, 1)]), ("dirt", [(1, 0, 1), (9, 0, 0.4), (10, 0, 0)]), ("dirt", [(1, 0, 0), (10, 0, 1)])]),
 }
 

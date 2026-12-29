@@ -24,6 +24,10 @@ SMALL = 0.6             # of its full size: a prop that drops below this for a m
 SAME = 1.0              # of its own size: a copy that starts closer than this is a step (a signal, a lamp in a row), not a jump
 REACH = 2.5             # of its own size: how far away a copy is still taken for the same thing
 BLINK = 3               # frames: a gap this short is a flash, a longer one is on purpose
+LEAP = 40               # pixels: a prop whose middle moves this far in one frame, still before and still after, has jumped
+LEAP_SIZE = 0.25        # of its own size: and at least this far, so a tick of a close-up dial is not one
+STILL = 0.12            # of the leap: more movement than this just before or after makes it a fast move, not a leap
+STEPS = 3               # this many leaps of one object to new places in one shot are a rhythm on purpose (a signal, a counter, a walk on twos)
 FLAT = 0.001            # blocks: surfaces closer than this share one plane
 PATCH = 24              # pixels: a shared patch smaller than this both ways is not named
 FACES_FOR = 90          # seconds the surface check may take in one film, then it stops and says so
@@ -100,7 +104,8 @@ class Props:
     Scenes often show a thrown block with one object and the landed block with another. When the second one starts tiny, or
     starts at another angle or place, the viewer sees a flash. So whenever something disappears in the picture and a thing of
     the same materials is there one frame later, the second must begin where and how the first ended. A thing that shrinks for
-    a frame or three and comes back is the same fault. Parts of the characters are left out: eyes and mouths swap all the time."""
+    a frame or three and comes back is the same fault, and so is one object that stands still, is somewhere else a frame
+    later and stands still again: a move with frames missing in the middle. Parts of the characters are left out: eyes and mouths swap all the time."""
 
     def __init__(self, cast):
         rigs = tuple(re.sub(r"\.\d+$", "", n) + "_" for n in cast)
@@ -113,7 +118,7 @@ class Props:
                 self.obs.append(o)
         self.kind = np.array([hash(k) for k in self.kind])
         self.box = np.array([[tuple(c) + (1,) for c in o.bound_box] for o in self.obs]).reshape(-1, 8, 4).transpose(0, 2, 1)
-        self.past, self.wait, self.hits = [], [], []
+        self.past, self.wait, self.hits, self.leaps, self.shot = [], [], [], {}, 0
 
     def _see(self, cam):
         """World corners and sizes, which objects are there at all, and which are big enough and in the picture (1080 x 1920)."""
@@ -127,7 +132,7 @@ class Props:
         there &= np.array([not o.hide_render for o in self.obs])
         seen = there & (p[:, :, 2].max(1) < -0.1) & (np.linalg.norm(np.ptp(np.stack([u, v], 2), 1), axis=1) > SEEN)
         seen &= (u.max(1) > -540) & (u.min(1) < 540) & (v.max(1) > -960) & (v.min(1) < 960)
-        return {"w": w, "c": w.mean(1), "size": np.linalg.norm(np.ptp(w, 1), axis=1) * there, "there": there, "seen": seen, "cam": cam}
+        return {"w": w, "c": w.mean(1), "size": np.linalg.norm(np.ptp(w, 1), axis=1) * there, "there": there, "seen": seen, "cam": cam, "view": vm, "lens": lens}
 
     def frame(self, f, cut, cam):
         if not self.obs:
@@ -135,13 +140,15 @@ class Props:
         now = self._see(cam)
         now["f"] = f
         if cut:
-            self.past, self.wait = [], []
+            self.past, self.wait, self.shot = [], [], self.shot + 1
         if self.past:
             for i in np.nonzero(self.past[-1]["seen"] & ~now["there"])[0]:
                 self._gone(i, self.past[-1], now)
             self.wait = [w for w in self.wait if not self._back(*w, now)]
             self._dip(now)
         self.past = (self.past + [now])[-5:]
+        if len(self.past) > 3:
+            self._leap(*self.past[-4:])
 
     def _gone(self, i, old, now):
         """Object i was in the picture a frame ago and does not exist any more: what took its place?"""
@@ -183,13 +190,34 @@ class Props:
             for i in np.nonzero(bad)[0]:
                 self._hit(mid[0], "blinks", i, i, low[i] / ref[i])
 
+    def _leap(self, a, b, c, d):
+        """Four frames of one shot: an object stands still from a to b and is somewhere else in c, where it stands still too
+        or goes straight back from. The screen distance is measured with one camera, so a pan never counts."""
+        def step(p, q):
+            return np.linalg.norm(q["c"] - p["c"], axis=1)
+
+        def at(p):
+            v = p["c"] @ c["view"][:3, :3].T + c["view"][:3, 3]
+            return v[:, :2] / np.maximum(-v[:, 2:], 0.05) * c["lens"]
+        far, size = step(b, c), np.minimum(b["size"], c["size"])
+        bad = a["there"] & b["there"] & c["there"] & d["there"] & (size > 0.7 * np.maximum(b["size"], c["size"])) & (far > LEAP_SIZE * size)
+        bad &= (step(a, b) < STILL * far) & (np.minimum(step(c, d), step(b, d)) < STILL * far)
+        big = b["seen"] & c["seen"] & (np.linalg.norm(at(c) - at(b), axis=1) > LEAP)
+        for i in np.nonzero(bad)[0]:
+            one = self.leaps.setdefault((self.shot, i), {"places": [b["c"][i]], "new": 0, "hits": []})
+            # only a step to a new place makes a rhythm: there and back again and again is a flicker
+            one["new"] += min(np.linalg.norm(c["c"][i] - p) for p in one["places"]) > STILL * far[i]
+            one["places"].append(c["c"][i])
+            if big[i]:
+                one["hits"].append((c["f"], "leaps", i, i, round(float(far[i] / size[i]), 2), c["cam"]))
+
     def _hit(self, at, what, i, j, much):
         self.hits.append((at["f"], what, i, j, round(float(much), 2), at["cam"]))
 
     def faults(self):
         """The hits the camera really sees: what went is not hidden behind something in its last frame, nor what came."""
         sc, was, out = bpy.context.scene, bpy.context.scene.frame_current, {}
-        for f, what, i, j, much, cam in self.hits:
+        for f, what, i, j, much, cam in self.hits + [x for one in self.leaps.values() if one["new"] < STEPS for x in one["hits"]]:
             if len(out) >= 12:
                 break
             if (f, i) not in out and self._shown(i, f - 1, cam) and (what == "blinks" or self._shown(j, f, cam)):

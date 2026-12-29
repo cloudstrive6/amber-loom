@@ -21,12 +21,14 @@ class Arms(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout[-1500:] + r.stderr[-1500:])
         got = json.loads(next(x for x in r.stdout.splitlines() if x.startswith("ARMS "))[5:])
         for name in ("good", "raised beside the head", "put away", "out of the picture", "prop swapped unseen", "prop shrinks and stays away",
-                     "prop turns into something else", "prop jumps at a cut", "prop steps along like a signal", "prop overlaps the next one", "prop resized while building", "prop jumps behind a wall"):
+                     "prop turns into something else", "prop jumps at a cut", "prop steps along like a signal", "prop overlaps the next one", "prop resized while building", "prop jumps behind a wall",
+                     "prop leaps at a cut", "prop leaps behind a wall", "prop moves over three frames", "prop eases out fast", "prop is knocked away",
+                     "prop steps in a rhythm", "prop steps in from outside", "big prop steps a little of its size", "far prop leaps too small to see", "small prop under a turning camera", "prop ticks a little", "prop flies fast", "prop grows in one frame"):
             self.assertTrue(all(got[name].values()), (name, got[name]))
         for name, broken in (("own head", BODY), ("own torso", BODY), ("somebody else", BODY), ("snap", SNAP), ("whirl", WHIRL), ("no hand to check", CAN)):
             self.assertFalse(got[name][broken], (name, got[name]))
         for name in ("prop shrinks before the swap", "prop copy starts tiny", "prop copy starts elsewhere", "prop itself blinks",
-                     "prop itself is away for a frame", "prop blinks beside another one"):
+                     "prop itself is away for a frame", "prop leaps", "prop steps out and back", "prop flickers again and again", "one leaps behind twelve hidden ones", "prop blinks beside another one"):
             self.assertEqual([k for k, ok in got[name].items() if not ok], [PROPS], (name, got[name]))
         self.assertFalse(got["own torso between two good keys"]["mid"])
         self.assertEqual({k for k, named in got["faces"].items() if named}, {"level", "level, shown later", "small, with a finer limit", "beside a squashed one",
