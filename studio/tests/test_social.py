@@ -63,6 +63,13 @@ class Social(unittest.TestCase):
         st = self.go(3)
         self.assertEqual((len(self.pfm.posts), st["tiktok"]["id"]), (1, "t"))
 
+    def test_a_refused_reel_is_due_again_at_the_next_half_hourly_run(self):
+        began = social.dt.datetime.now(social.dt.timezone.utc)
+        with mock.patch.object(social, "instagram_reel", mock.Mock(side_effect=RuntimeError("HTTP 400 from x"))):
+            st = self.go()
+        after = lambda m: social.backoff_ok(st, "instagram", began + social.dt.timedelta(minutes=m))
+        self.assertEqual((st["instagram_tries"], after(20), after(29.5)), (1, False, True))
+
     def test_the_mark_is_saved_before_the_post_is_asked_for(self):
         seen = []
         real = self.pfm.__call__

@@ -293,7 +293,8 @@ def cap(st: dict, k: str) -> int:
 
 
 def backoff_ok(st: dict, k: str, now: dt.datetime) -> bool:
-    """Retries spread out in time (30 min, 1 h, 2 h ... up to 12 h) so a Meta or TikTok outage of a day or two does
+    """Retries spread out in time (30 min, 1 h, 2 h ... up to 12 h, each 5 min early so that
+    the half-hourly run it is meant for does not come seconds too soon) so a Meta or TikTok outage of a day or two does
     not drop a short. After MAX_TRIES it waits for a person: delete the <platform>_tries key in state.json
     (for a lost TikTok post also tt_sent, once the account shows that it is not up)."""
     n = st.get(k + "_tries", 0)
@@ -358,7 +359,7 @@ def run() -> int:
                     except Exception as e:
                         failed += 1
                         n = st[k + "_tries"] = st.get(k + "_tries", 0) + 1
-                        st[k + "_next"] = (now + dt.timedelta(minutes=min(720, 30 * 2 ** (n - 1)))).isoformat(timespec="seconds")
+                        st[k + "_next"] = (now + dt.timedelta(minutes=min(720, 30 * 2 ** (n - 1)) - 5)).isoformat(timespec="seconds")
                         st[k + "_error"] = str(e)[:500]
                         print(f"{ref(p['id'])}: {k} failed (try {n})", flush=True)
                         lost = isinstance(e, Lost)
