@@ -150,8 +150,10 @@ def make_kit(root, st):
 
 
 F0 = {"teller": 150, "ada": 220, "bo": 110}
-OVERLAYS = {"cards": [{"id": "w", "t0": 0.0, "t1": "reveal_end", "x": 0.3, "y": 0.2, "size": 60, "parts": [["WATER 8", "#ffffff"]]},
-                      {"id": "b", "t0": "reveal_start", "t1": "end", "x": 0.6, "y": 0.4, "size": 60, "parts": [["BLUE 72", "#ffffff"]]}]}
+OVERLAYS = {"cards": [{"id": "w", "t0": "reveal_start", "t1": "reveal_end", "x": 0.3, "y": 0.2, "size": 60, "parts": [["WATER 8", "#ffffff"]]},
+                      {"id": "b", "t0": "reveal_start", "t1": "reveal_end", "x": 0.6, "y": 0.4, "size": 60, "parts": [["BLUE 72", "#ffffff"]]},
+                      {"id": "hook0", "t0": 0.0, "t1": "reveal_start", "x": 0.5, "y": 0.2, "size": 70, "parts": [["WHY?", "#ffffff"]]},
+                      {"id": "hook1", "t0": "reveal_end", "t1": "end", "x": 0.5, "y": 0.2, "size": 70, "parts": [["WHY?", "#ffffff"]]}]}
 
 
 def scene_files(lines, **change):

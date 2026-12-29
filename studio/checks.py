@@ -382,6 +382,9 @@ def overlays(obj, ids, events):
         text = "".join(x[0] for x in ps) + "\n" + c.get("sub", "")
         if len(text) > 90 or any(d in text for d in DASHES) or any(ord(k) < 32 and k != "\n" for k in text):
             raise Bad(f"overlays.json: {c['id']} has too much text, a dash or control characters")
+    look = lambda c: [c.get(k) for k in ("x", "y", "size", "parts", "sub", "sub_scale", "w", "panel")]
+    if [look(c) for c in obj["cards"] if c["t0"] == 0] != [look(c) for c in obj["cards"] if c["t1"] == "end"]:
+        raise Bad("overlays.json: the cards showing on the last frame must be exactly those of the first frame, or the film does not loop")
     return obj
 
 

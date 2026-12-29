@@ -69,5 +69,19 @@ class Own(unittest.TestCase):
         self.assertRegex((HERE.parent / "sandbox.sh").read_text(), r"\{film,checks,")
 
 
+class Loop(unittest.TestCase):
+    def cards(self, **last):
+        o = json.loads(json.dumps(K.OVERLAYS))
+        o["cards"][3].update(last)
+        return C.overlays(o, ["l07"], ["reveal_start", "reveal_end"])
+
+    def test_the_last_frame_shows_the_cards_of_the_first(self):
+        self.cards()
+        self.cards(pop=False)
+        for last in ({"parts": [["OH.", "#ffffff"]]}, {"sub": "NEW"}, {"y": 0.21}, {"size": 71}, {"t1": "reveal_end"}):
+            with self.subTest(last=last), self.assertRaisesRegex(C.Bad, "does not loop"):
+                self.cards(**last)
+
+
 if __name__ == "__main__":
     unittest.main()
