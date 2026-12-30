@@ -540,11 +540,26 @@ def prompt(folder, name, **kw):
     return t
 
 
+STORY_CHOICE = """\n\nPer-video creative selection v1. Within the required format and channel rules, compare two ways to tell this
+specific story before drafting. Choose for the audience's starting knowledge, purpose, available evidence,
+runtime and payoff. Prefer comparable audience results when supplied. For example, compare a visible mistake
+followed by its correction with a demonstration that explains a surprising result. Keep every claim grounded
+in checked sources. Combine the strongest compatible opening, cause and effect, pacing, visual action, sound
+and ending. Show the promise immediately, renew attention with meaningful new information and deliver the
+payoff when earned. Reject invented stakes, copied staging and filler. Check the choice against this material
+and fix weak beats. Keep the comparison internal and return only the required output."""
+
+SCENE_CHOICE = """\n\nPer-video creative selection v1. Preserve the locked script, timing, look and required output. Compare two
+original ways to stage the key change, such as a continuous action and an evidence cut. Use the clearest
+option for this audience and the available assets. Show cause before reaction, let the eye find the clue, and
+time movement and sound to the payoff. Apply relevant prior results if supplied. Keep the comparison internal."""
+
+
 @ai_job("write")
 def cmd_write(a, work, res):
     ctx, cfg = rj(work / "ctx.json"), rj(work / "config.json")
     schema = C.script_schema(cfg)
-    base = (prompt(work, "write") + "\n\n## Lessons from earlier films\n" + "\n".join("- " + x for x in ctx["lessons"]) +
+    base = (prompt(work, "write") + STORY_CHOICE + "\n\n## Lessons from earlier films\n" + "\n".join("- " + x for x in ctx["lessons"]) +
             "\n\n## Titles and topics already used (never repeat one, or its mechanic)\n" +
             "\n".join("- " + x for x in ctx["past"]) +
             "\n\n## Another channel's titles (never come close to one)\n" + "\n".join("- " + x for x in ctx["reference"]) + WHO_DOES_IT)
@@ -722,7 +737,7 @@ def cmd_scene(a, work, res):
     box = ["bash", str(HERE / "sandbox.sh")]
     lib = lib_sums(work / "kit/lib")
     prefix = json.loads(os.environ.get("PP_SANDBOX_AI", "[]")) or [*box, "ai", str(work)]
-    agent.build((work / "scene.md").read_text(encoding="utf-8") + WHO_IS_THERE, HERE, prefix=prefix, turns=600,
+    agent.build((work / "scene.md").read_text(encoding="utf-8") + WHO_IS_THERE + SCENE_CHOICE, HERE, prefix=prefix, turns=600,
                 timeout=int(os.environ.get("PP_SCENE_SECONDS", 4.5 * 3600)),
                 sock=json.loads(os.environ.get("PP_SOCK", '"/box/proxy/sock"')), halt=() if os.environ.get("PP_SANDBOX_AI") else [*box, "stop"])
     if lib_sums(work / "kit/lib") != lib or (work / "kit.sum").read_text(encoding="utf-8") != lib:
