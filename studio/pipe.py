@@ -540,6 +540,8 @@ def prompt(folder, name, **kw):
     return t
 
 
+import creative_guidance
+
 STORY_CHOICE = """\n\nPer-video creative selection v1. Optional treatments [For a misconception, show a counterexample then explain why. For a mystery, plant a visible clue then revisit its meaning. For scale, establish a familiar landmark then match framing across the change. For atmosphere, follow a quiet action then hold for its effect. When motion helps a spoken reveal, land the camera reveal on the key word then hold for clarity. When an object carries the story, show it clearly on the decisive beat then check that hands and captions leave the detail visible. When the outcome raises a useful question, show the verified result first then explain only supported causes without delaying warnings.] Keep all format, safety and approval rules. Story check v2. Where useful, show who cares and why, invite a fair guess, then answer it with evidence, a choice or a consequence. Let the answer cause the next question or stop. In longer work give each chapter a result that advances or complicates the central question and room to absorb it. Check that available material earns the runtime. Keep warnings and direct fixes immediate. Respect locked work and the required output. Within the required format and channel rules, compare two ways to tell this
 specific story before drafting. Choose for the audience's starting knowledge, purpose, available evidence,
 runtime and payoff. Prefer comparable audience results when supplied. For example, compare a visible mistake
@@ -559,7 +561,7 @@ time movement and sound to the payoff. Apply relevant prior results if supplied.
 def cmd_write(a, work, res):
     ctx, cfg = rj(work / "ctx.json"), rj(work / "config.json")
     schema = C.script_schema(cfg)
-    base = (prompt(work, "write") + STORY_CHOICE + "\n\n## Lessons from earlier films\n" + "\n".join("- " + x for x in ctx["lessons"]) +
+    base = (prompt(work, "write") + creative_guidance.refresh(STORY_CHOICE, offline=__name__ != "__main__") + "\n\n## Lessons from earlier films\n" + "\n".join("- " + x for x in ctx["lessons"]) +
             "\n\n## Titles and topics already used (never repeat one, or its mechanic)\n" +
             "\n".join("- " + x for x in ctx["past"]) +
             "\n\n## Another channel's titles (never come close to one)\n" + "\n".join("- " + x for x in ctx["reference"]) + WHO_DOES_IT)
@@ -737,7 +739,7 @@ def cmd_scene(a, work, res):
     box = ["bash", str(HERE / "sandbox.sh")]
     lib = lib_sums(work / "kit/lib")
     prefix = json.loads(os.environ.get("PP_SANDBOX_AI", "[]")) or [*box, "ai", str(work)]
-    agent.build((work / "scene.md").read_text(encoding="utf-8") + WHO_IS_THERE + SCENE_CHOICE, HERE, prefix=prefix, turns=600,
+    agent.build((work / "scene.md").read_text(encoding="utf-8") + WHO_IS_THERE + creative_guidance.refresh(SCENE_CHOICE, offline=__name__ != "__main__"), HERE, prefix=prefix, turns=600,
                 timeout=int(os.environ.get("PP_SCENE_SECONDS", 4.5 * 3600)),
                 sock=json.loads(os.environ.get("PP_SOCK", '"/box/proxy/sock"')), halt=() if os.environ.get("PP_SANDBOX_AI") else [*box, "stop"])
     if lib_sums(work / "kit/lib") != lib or (work / "kit.sum").read_text(encoding="utf-8") != lib:
